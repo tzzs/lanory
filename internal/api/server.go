@@ -454,6 +454,8 @@ type statusCapture struct {
 	wrote  bool
 }
 
+// WriteHeader records the status code, holding back the 404/405 status so the
+// JSON error envelope can replace the handler's plain response.
 func (s *statusCapture) WriteHeader(code int) {
 	if s.wrote {
 		return
@@ -466,6 +468,8 @@ func (s *statusCapture) WriteHeader(code int) {
 	s.ResponseWriter.WriteHeader(code)
 }
 
+// Write suppresses the body of a held 404/405 response and forwards every other
+// write to the wrapped ResponseWriter.
 func (s *statusCapture) Write(b []byte) (int, error) {
 	if !s.wrote {
 		s.wrote, s.status = true, http.StatusOK
