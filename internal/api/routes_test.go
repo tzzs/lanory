@@ -737,14 +737,17 @@ func TestDeviceTypePatchMarksManualSource(t *testing.T) {
 
 	rec = do(t, app, http.MethodPatch, "/api/v1/devices/dev-win", `{"type":"unknown"}`)
 	assertStatus(t, rec, http.StatusOK)
-	if err := json.Unmarshal(rec.Body.Bytes(), &patched); err != nil {
+	// Decode into a fresh value: type_source is omitempty, so unmarshalling into
+	// the previous struct would keep its stale "manual" value.
+	var cleared model.Device
+	if err := json.Unmarshal(rec.Body.Bytes(), &cleared); err != nil {
 		t.Fatal(err)
 	}
-	if patched.Type != model.DeviceTypeUnknown {
-		t.Errorf("type = %q, want unknown after clearing manual classification", patched.Type)
+	if cleared.Type != model.DeviceTypeUnknown {
+		t.Errorf("type = %q, want unknown after clearing manual classification", cleared.Type)
 	}
-	if patched.TypeSource != "" {
-		t.Errorf("type_source = %q, want empty after clearing manual classification", patched.TypeSource)
+	if cleared.TypeSource != "" {
+		t.Errorf("type_source = %q, want empty after clearing manual classification", cleared.TypeSource)
 	}
 }
 

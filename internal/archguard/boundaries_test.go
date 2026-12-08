@@ -8,9 +8,9 @@
 package archguard
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -118,12 +118,23 @@ const modulePrefix = "github.com/lanory/lanory/"
 
 func moduleRoot(t *testing.T) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate the test file")
+	// CI builds with -trimpath, so runtime.Caller reports the import path, not
+	// a filesystem path. The working directory of a test is its package
+	// directory, so walk up until the module's go.mod turns up.
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
 	}
-	// internal/archguard/boundaries_test.go -> repository root
-	return filepath.Dir(filepath.Dir(filepath.Dir(file)))
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("go.mod not found above the test's working directory")
+		}
+		dir = parent
+	}
 }
 
 // TestImportBoundaries enforces the package boundaries documented in
