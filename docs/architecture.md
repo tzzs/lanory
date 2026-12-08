@@ -53,10 +53,11 @@ parts, the data model, and — importantly — what is actually implemented toda
                  └──────────────────┘
 ```
 
-The important structural decision: **`internal/model` is the only place that
-defines entities.** The database, the collectors, the topology engine, the API and
-the TypeScript frontend all mirror those types. `docs/api.md` is the binding
-contract; `web/src/types/api.ts` is its TypeScript half.
+The important structural decision: **`internal/model` is the contract.** The
+database, the collectors, the topology engine, the API and the TypeScript
+frontend all mirror those types. (The topology graph keeps one private `Edge`
+type of its own — that is the only deliberate exception.) `docs/api.md` is the
+binding contract; `web/src/types/api.ts` is its TypeScript half.
 
 ## Current status
 
@@ -161,27 +162,19 @@ reachable" says nothing about whether the printer is on.
 
 Handlers never compute network state on the fly except for the topology, which is
 derived from stored rows. The overview endpoint aggregates: device counters,
-interface statuses, logical networks, anomalies, recent events. It reads the demo
-flag from `app_settings` and sets `Overview.DemoMode`, so a UI that shows
-simulated data always has the flag to badge it.
+interface statuses, logical networks, anomalies, recent events. It reads the
+demo flag from the configuration (`demo.enabled`, set by `LANORY_DEMO_MODE`)
+and sets `Overview.DemoMode`, so a UI that shows simulated data always has the
+flag to badge it.
 
 ## Packages
 
-| Package | Responsibility | Must not do |
-| --- | --- | --- |
-| `internal/model` | entities + API response types | contain behaviour beyond validation helpers |
-| `internal/database` | schema, migrations, all SQL | know about HTTP or collectors |
-| `internal/config` | layered configuration | touch the network |
-| `internal/events` | in-process fan-out, bounded buffer | persist events |
-| `internal/discovery` | Collector contract, normalized results | mutate the network |
-| `internal/discovery/*` | one source each | import each other |
-| `internal/device` | identity precedence and merging | decide topology |
-| `internal/topology` | graph construction, confidence, layout | probe devices |
-| `internal/monitoring` | probes, state machine, internet health | discover devices |
-| `internal/adapters` | vendor adapters + capability registry | store credentials on disk |
-| `internal/api` | HTTP surface, auth, SSRF guard | contain business rules |
-| `internal/demo` | sample dataset + idempotent loader | present itself as real data |
-| `internal/platform` | OpenWrt vs generic Linux detection | read network state |
+The import boundaries between packages — what each package must never import —
+are enforced by `internal/archguard` (`TestImportBoundaries`,
+`TestCollectorsDoNotImportEachOther`), which runs as part of `go test ./...`.
+Every exported symbol also carries a doc comment
+(`TestExportedSymbolsAreDocumented`), and the direct dependency set is pinned
+(`TestDirectDependencies`).
 
 ## Data model
 
@@ -244,8 +237,8 @@ inference; a conflicting inference is surfaced instead.
   SQLite itself; the pool is small on purpose, because a router has little
   memory and `SQLITE_BUSY` storms are worse than a short queue.
 - **Discovery runs on a bounded worker pool** (`discovery.max_concurrency`,
-  default 16, hard cap 512). Collectors run concurrently; the *result application*
-  is sequential, because the identity engine merges state.
+  default 16, clamped to 32 by the registry). Collectors run concurrently; the
+  *result application* is sequential, because the identity engine merges state.
 - **Probes run per target**, each on its own interval, with a bounded executor.
   A probe never blocks a discovery run.
 - **The event bus never blocks a producer.** Subscribers have a bounded channel;
@@ -263,7 +256,7 @@ that:
 | Decision | Reason |
 | --- | --- |
 | `modernc.org/sqlite` (pure Go) | no cgo, so one static binary for ARM/x86/riscv and no libsqlite3 on the device. **Cost:** `modernc.org/libc` has no MIPS syscall layer, so MIPS routers are unsupported. See [deployment](deployment.md#mips-is-not-supported). |
-| WAL, `synchronous=NORMAL`, `wal_autocheckpoint=1000` | fewer fsyncs per write; a power loss can lose the last transaction, never corrupt the database |
+| WAL, `synchronous=NORMAL`, `wal_autocheckpoint=256` | fewer fsyncs per write; a power loss can lose the last transaction, never corrupt the database |
 | batch writes per discovery run (default 10 min) | one transaction per run instead of one per row |
 | evidence truncated at 4 KiB | raw `ip`/`bridge` output stays small |
 | retention pruning (`retention_days`, default 30) | probe results and events do not grow forever |
@@ -274,27 +267,32 @@ The database file plus its WAL is the only persistent state. Copying
 
 ## Invariants
 
-These are the rules the code is written to preserve. When a change seems to
-require breaking one, the design is wrong, not the invariant.
+The rules the code is written to preserve are enforced by the tests that name
+them, not by this document:
 
-1. **A collector never fails the run.** Errors are recorded and the run goes on.
-2. **An unsupported source is not an error.** `Supported() == false` is a normal
-   answer.
-3. **Discovery is read-only.** No collector executes a command that changes
+- A collector never fails the run, and an unsupported source is not an error —
+  `internal/discovery/registry_test.go` (`TestRegistryOneFailureDoesNotAbortOthers`,
+  `TestRegistrySkipsUnsupported`).
+- A never-probed device stays `unknown`; offline requires repeated failure —
+  `internal/monitoring/state_test.go`.
+- A network probe never changes a device state —
+  `internal/monitoring/scheduler_test.go` (`TestNetworkProbeDoesNotChangeDeviceState`).
+- User intent wins over discovery — `internal/topology/update_test.go`
+  (`TestUpdateKeepsUserConfirmedEdge`), `internal/device/identity_resolve_test.go`.
+- Simulated data is labelled — `internal/demo/demo_test.go` and
+  `scripts/ci/assert_demo_mode.py` in CI.
+- Credentials never leave memory and no credential is ever guessed —
+  `internal/adapters/adapters_test.go`, `internal/adapters/*/*_test.go`.
+- The event bus never blocks a producer — `internal/events/bus_test.go`.
+- Raw evidence is truncated at 4 KiB — `internal/database/invariants_test.go`.
+
+Two rules remain prose, because no check can express them. When a change seems
+to require breaking one, the design is wrong, not the invariant.
+
+1. **Discovery is read-only.** No collector executes a command that changes
    network state. The active scan path only sends probes, and it is opt-in.
-4. **Absence of evidence is not evidence of absence.** A device that was never
-   probed stays `unknown`, not `offline`.
-5. **Offline requires repeated failure.** `failure_threshold` consecutive failed
-   probes (default 3).
-6. **A network probe never changes a device state.**
-7. **User intent wins.** A locked edge or a manual device is never overwritten or
-   deleted by discovery.
-8. **Simulated data is labelled.** Every demo row carries `model.SourceDemo`, and
-   the API reports `demo_mode`.
-9. **Credentials never leave memory.** No logging, no serialisation, no request to
-   anything but the configured target.
-10. **No credential guessing.** An adapter without a configured credential makes
-    zero authentication attempts.
+2. **No fabricated topology.** A switch behind eth1 without LLDP is not a node;
+   it is an unresolved segment. The UI must show what is actually known.
 
 ## What is deliberately absent
 
@@ -304,8 +302,6 @@ require breaking one, the design is wrong, not the invariant.
 - **No cloud, no accounts, no telemetry.** There is no code path that opens an
   outbound connection except a probe you configured, or an adapter you enabled.
 - **No writing to the router.** Not even a "convenience" DHCP reservation feature.
-- **No fabricated topology.** A switch behind eth1 without LLDP is not a node; it
-  is an unresolved segment.
 
 ## Measured resource usage
 

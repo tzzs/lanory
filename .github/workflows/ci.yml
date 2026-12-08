@@ -46,31 +46,17 @@ jobs:
 
       - name: gofmt check
         # gofmt -l lists files that need formatting. Failing on a non-empty list
-        # keeps the tree formatted without a bot that rewrites code.
-        #
-        # SCOPE: only the Go files touched by this change are checked. The
-        # repository baseline still contains files that predate this workflow and
-        # are not gofmt clean (internal/model, internal/database, ...); failing
-        # every PR on them would make the check useless. Once the baseline is
-        # formatted, delete the `git diff --name-only` filter and check the whole
-        # tree.
+        # keeps the tree formatted without a bot that rewrites code. The whole
+        # tree is checked: the baseline is clean, so any unformatted file is a
+        # regression introduced by the change.
         run: |
-          base="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            base="$(git rev-list --max-parents=0 HEAD | tail -1)"
-          fi
-          changed="$(git diff --name-only "$base" HEAD -- '*.go' | grep -v '^web/' || true)"
-          if [ -z "$changed" ]; then
-            echo "no Go files changed in this range"
-            exit 0
-          fi
-          unformatted="$(gofmt -l $changed || true)"
+          unformatted="$(gofmt -l cmd internal || true)"
           if [ -n "$unformatted" ]; then
             echo "::error::gofmt needs to run on:"
             echo "$unformatted"
             exit 1
           fi
-          echo "gofmt clean: $(echo "$changed" | wc -l) file(s)"
+          echo "gofmt clean"
 
       - name: go vet
         run: go vet ./...

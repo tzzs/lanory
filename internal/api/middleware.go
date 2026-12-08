@@ -150,6 +150,7 @@ type statusRecorder struct {
 	written int64
 }
 
+// WriteHeader records the first status code written and forwards it.
 func (s *statusRecorder) WriteHeader(code int) {
 	if s.status == 0 {
 		s.status = code
@@ -157,6 +158,7 @@ func (s *statusRecorder) WriteHeader(code int) {
 	s.ResponseWriter.WriteHeader(code)
 }
 
+// Write counts the bytes written and forwards them to the wrapped writer.
 func (s *statusRecorder) Write(b []byte) (int, error) {
 	if s.status == 0 {
 		s.status = http.StatusOK

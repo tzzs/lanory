@@ -92,6 +92,14 @@ Conventions:
 - **A test that needs root, a router or a live network is skipped, not faked.**
   Use `t.Skip` with the reason.
 
+Some conventions that used to be listed here are enforced mechanically instead
+(`internal/archguard`, part of `go test ./...`, plus the CI `gofmt` step): every
+exported symbol has a doc comment; the direct dependency set is exactly
+`modernc.org/sqlite`, `gopkg.in/yaml.v3` and `golang.org/x/net` (extend
+`allowedDirectDependencies` and justify the fourth in the PR);
+`fixtures/private/`, `docs/lanory.md`, database files and build output are
+never committed; `gofmt -l cmd internal` is empty.
+
 Useful single-package runs:
 
 ```sh
@@ -111,18 +119,10 @@ go test ./internal/demo -v
   code, not a workaround for a current SQL defect.
 - **Collectors report, they do not decide.** A collector returns
   `discovery.Result`; merging and topology belong to other packages.
-- **Every exported symbol has a doc comment.** "Exported" includes package-level
-  functions, types, methods and constants.
 - **No placeholder implementations.** An unimplemented endpoint returns `501` with
   a machine readable code; it does not return fake data. With the store-only
   fallback providers in `providers_stub.go` — what the tests run against —
   `auto-layout` and on-demand probe runs behave this way.
-- **`gofmt` always.** `gofmt -l` must be empty for the files you touch.
-- **No new dependency without a reason.** The current set is `modernc.org/sqlite`,
-  `gopkg.in/yaml.v3` and `golang.org/x/net`. Anything else needs a paragraph in the
-  PR explaining why the standard library cannot do it.
-- **Never commit** `fixtures/private/`, `docs/lanory.md` (the local product brief),
-  a database file, or `web/dist`.
 
 ## Where to change what
 

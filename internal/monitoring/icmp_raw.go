@@ -196,8 +196,13 @@ var errICMPTimeout = &icmpTimeoutError{}
 
 type icmpTimeoutError struct{}
 
-func (icmpTimeoutError) Error() string   { return "icmp: no reply within the timeout" }
-func (icmpTimeoutError) Timeout() bool   { return true }
+// Error implements net.Error.
+func (icmpTimeoutError) Error() string { return "icmp: no reply within the timeout" }
+
+// Timeout reports that the error is a timeout rather than a transport failure.
+func (icmpTimeoutError) Timeout() bool { return true }
+
+// Temporary reports that the error is worth retrying.
 func (icmpTimeoutError) Temporary() bool { return true }
 
 // errNoRawSocket explains that neither socket form is available.
