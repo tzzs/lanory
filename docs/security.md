@@ -28,7 +28,7 @@ In scope:
 | A malicious web page open in a browser on the LAN | cross-site requests to Lanory | CSRF header requirement, no wildcard CORS |
 | Someone who can read the flash | credentials, history | no secrets at rest beyond the token file; DB is not encrypted |
 | A malicious device on the LAN | spoofed mDNS/FDB entries, junk devices | all inference is evidence-based with confidence; nothing is executed from network input |
-| A compromised vendor router | credential theft, SSRF pivot | adapter reads require an authorized private address; responses are treated as untrusted JSON |
+| A compromised vendor router | credential theft, SSRF pivot | adapter reads require an authorized private address; responses are treated as untrusted data |
 
 Out of scope:
 
@@ -119,6 +119,15 @@ SNMP table reads accept local exports or a fixed HTTPS export path. They
 do not contact other endpoints from an export. Only the normalized report
 survives the request in memory. Reports can be explicitly forgotten.
 
+The [Omada](omada.md) reader sends a scoped access token to one private
+HTTPS controller on port 443 for one page of active clients at a single site.
+The separate [SNMPv3 reader](adapters.md#direct-snmpv3-read) uses one
+authorized private address on UDP 161 and a read-only USM account. It
+requires SHA-256 authentication and AES-128 privacy. It accepts only
+authenticated, encrypted bridge responses. Password caching is disabled.
+Both readers require an explicit request. There are no background retries
+or writes to the device. A learned MAC does not establish client ownership.
+
 [Site keys](sites.md) come from the process environment. Each key can write
 one snapshot at a single site. Administrator access is required to read or
 delete remote graphs. Remote data never authorizes a local probe. Keys are
@@ -132,8 +141,9 @@ Rules, each enforced by a test in `internal/adapters`:
 2. **Redacted everywhere.** `String`, `GoString`, `Format`, `MarshalJSON` and
    `Redacted` all print `<redacted>`. `%v`, `%+v`, `%#v`, `%q`, `%s` and
    `json.Marshal` are all covered by `TestCredentialRedaction`.
-3. **One accessor.** `Secret()` is the only way to read it, and the adapters call
-   it at the exact point of building an authentication header.
+3. **Restricted access.** Readers use `Secret()` to build an authentication
+   header or initialize USM. Only SNMPv3 also needs `PrivacySecret()` to
+   initialize the privacy key. Neither passphrase belongs in a status report.
 4. **Only to the target.** A credential is sent only to the configured
    `address:port`. There is no redirect following (`http.ErrUseLastResponse`), so a
    device cannot bounce the request — and the header — to another host.

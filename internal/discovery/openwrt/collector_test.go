@@ -488,3 +488,22 @@ config device
 		}
 	}
 }
+
+func TestStaticHostnamesOnlyUnambiguousMACs(t *testing.T) {
+	data := []byte(`{"values":{
+		"a":{"name":"MiWIFI","mac":"02:11:22:33:44:55","ip":"192.0.2.18"},
+		"b":{"name":"printer","mac":["02:11:22:33:44:56","02:11:22:33:44:57","*"]},
+		"c":{"name":"conflict","mac":"02-11-22-33-44-57"},
+		"d":{"name":"invalid","mac":"ff:ff:ff:ff:ff:ff"},
+		"e":{"name":"no-mac","ip":"192.0.2.19"}
+	}}`)
+	got := parseStaticHostnames(data, time.Now())
+	if len(got) != 2 || got[0].Attributes["hostname"] != "MiWIFI" || got[1].Attributes["mac"] != "02:11:22:33:44:56" {
+		t.Fatalf("unexpected hints: %+v", got)
+	}
+	for _, r := range got {
+		if r.Address != nil || r.Lease != nil || r.Source != model.SourceUCI || len(r.Attributes) != 3 {
+			t.Fatalf("static binding leaked address or lease: %+v", r)
+		}
+	}
+}

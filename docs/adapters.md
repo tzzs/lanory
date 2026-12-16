@@ -57,8 +57,41 @@ This maps `02:11:22:33:44:b7` to bridge port 2. The six decimal OID suffix
 components encode the MAC address. Zero-valued ports are skipped. A bridge
 port alone cannot identify a physical socket or prove a direct connection.
 See [RFC 4188, BRIDGE-MIB](https://www.rfc-editor.org/rfc/rfc4188.html#page-25).
-Lanory sends no SNMP traffic and accepts no community strings. The
-`collectors.snmp` flag remains reserved for a future native collector.
+The export profile sends no SNMP traffic. Lanory accepts no community strings.
+
+## Direct SNMPv3 read
+
+Choose **SNMPv3 · Read bridge directly** over HTTPS or localhost. Enter one
+authorized private IP and an existing read-only account restricted to the
+`dot1dTpFdbPort` column. Use the default SNMP context and USM `authPriv`
+with [SHA-256](https://www.rfc-editor.org/rfc/rfc7860.html) and
+[AES-128](https://www.rfc-editor.org/rfc/rfc3826.html). The username takes
+1–32 bytes and each passphrase takes 8–128 bytes. Use separate, strong
+authentication and privacy passphrases. Protect the browser-to-Lanory
+connection as described below, even when the device connection is encrypted.
+
+Lanory checks the destination against the same address guard as HTTPS,
+then opens a connected UDP socket on port 161. One
+[engine discovery](https://www.rfc-editor.org/rfc/rfc3414.html#section-4)
+message precedes the encrypted GETBULK requests. This initial exchange
+contains no account or passphrases. Only authenticated and encrypted
+responses can contribute bridge rows. The reader stops at the end of the
+column and discards any following columns in the same packet.
+
+A read allows five seconds overall, two seconds per response, up to 33
+pages of 16 bindings, 8 KiB per datagram and 512 displayed clients.
+`requests` includes discovery. A read that reaches the page or client
+limit can report `truncated: true`. Malformed table entries invalidate the
+read. There are no retries, writes, background polls or protocol fallbacks.
+The `collectors.snmp` flag stays reserved. The direct reader uses
+[GoSNMP](https://pkg.go.dev/github.com/gosnmp/gosnmp@v1.47.0) for BER and
+USM with its process-wide password cache disabled.
+
+To exercise the encrypted exchange without a router, set `LANORY_TEST_SNMPD`
+to the absolute path of a Net-SNMP daemon with SHA-256 support and run
+`go test -count=1 -run TestNetSNMP -v ./internal/adapters/snmpv3`.
+This optional test starts an isolated loopback agent on an ephemeral port
+with synthetic credentials and two bridge rows. It ignores system profiles.
 
 ## One-time HTTPS reads
 
@@ -78,6 +111,7 @@ has a five-second budget. HTTP 401 or 403 stops the read.
 | --- | --- | --- |
 | Generic | HEAD / to check HTTPS reachability only | Basic username and password |
 | Xiaomi | Fixed MiWiFi status, interface and client GET paths | Bearer token |
+| [Omada](omada.md) | One site's active clients via the controller Open API | Read-only access token |
 | TP-Link | GET /lanory/exports/tplink.csv | Export server bearer token |
 | ASUS | GET /lanory/exports/asus.csv | Export server bearer token |
 | Huawei | GET /lanory/exports/huawei.csv | Export server bearer token |
@@ -87,7 +121,7 @@ For the last four rows, enable **Read from an authorized HTTPS export server**
 and provide the IP and read-only token of a server you operate. These paths
 are the Lanory interchange convention. A server must already publish the
 corresponding table above. Stock vendor firmware may have entirely different
-interfaces. No direct vendor login or native SNMP implementation is included.
+interfaces. The export profiles do not log in to vendor firmware.
 Use the file option if no export endpoint exists. Xiaomi support is limited to
 compatible responses from the fixed paths in
 [the Xiaomi adapter](../internal/adapters/xiaomi/xiaomi.go). Hardware
@@ -105,15 +139,20 @@ keep credentials out of URLs and application settings.
 | POST /api/v1/adapters/read | One manual read, returning a normalized report |
 | DELETE /api/v1/adapters/{vendor} | Forget this source's report, returning HTTP 204 |
 
-Use `vendor` with one of `tplink`, `asus`, `huawei`, `snmp`, `generic`, or
-`xiaomi`. For a local export, supply `snapshot` and omit the other fields.
+Use `vendor` with one of `tplink`, `asus`, `huawei`, `snmp`, `snmpv3`,
+`omada`, `generic`, or `xiaomi`. For a local export, supply `snapshot` and
+omit the other fields.
 
 ```json
 {"vendor":"asus","snapshot":"Name,MAC Address,Interface\nclient-desktop,02:11:22:33:44:b7,Wired"}
 ```
 
-For HTTPS, provide `address` and `secret` instead of `snapshot`. Only
-`generic` takes `username`, which is required for that profile. A successful
+For HTTPS, provide `address` and `secret` instead of `snapshot`. The
+`generic` profile also requires `username`. The `omada` profile requires
+`controller_id` and `site_id`. For `snmpv3`, send `address`, `username`,
+`secret` (authentication passphrase) and `privacy_secret` (privacy
+passphrase). Ports and algorithms are fixed by the selected profile.
+A successful
 API response includes `outcome`, `checked_at`, `requests`, `capabilities`
 and `clients`. Check `outcome` for `snapshot`, `read`, `reachable`, `rejected`,
 `unsupported` or `unreachable`. HTTP 200 alone does not mean the router

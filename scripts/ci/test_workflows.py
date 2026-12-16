@@ -81,9 +81,24 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(result.returncode == 0, not change, result.stderr)
         self.assertEqual((self.root / "output").read_text(), "revision=now\n")
 
+    def test_incomplete_download_never_tags(self):
+        script = step("ci.yml", "Verify assets and publish")
+        (self.root / "test.ipk").write_text("IPK")
+        (self.root / "test.apk").write_text("APK")
+        subprocess.run(["bash", "-ec", "sha256sum -- *.ipk *.apk > SHA256SUMS"],
+                       cwd=self.root, check=True)
+        for extra in ("extra.apk", "extra.ipk"):
+            with self.subTest(extra=extra):
+                (self.root / extra).write_text("extra")
+                self.assertNotEqual(self.invoke(script, CASE="fresh").returncode, 0)
+                (self.root / extra).unlink()
+        (self.root / "test.apk").unlink()
+        self.assertNotEqual(self.invoke(script, CASE="fresh").returncode, 0)
+        self.assertFalse((self.root / "requests").exists())
+
     def test_publish(self):
         script = step("ci.yml", "Verify assets and publish")
-        for i in range(9):
+        for i in range(10):
             (self.root / (str(i) + (".apk" if i < 5 else ".ipk"))).write_text(str(i))
         subprocess.run(["bash", "-ec", "sha256sum -- *.ipk *.apk > SHA256SUMS"],
                        cwd=self.root, check=True)

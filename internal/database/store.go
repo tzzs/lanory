@@ -845,6 +845,24 @@ func (s *Store) UpsertAddress(a *model.DeviceAddress) error {
 	return err
 }
 
+// UniqueAddressOwner returns a visible device only when one current address
+// record identifies it. Follow ListCurrentAddresses' manual and 24h rules.
+// Reports from third parties must not pick an arbitrary owner of a reused IP.
+func (s *Store) UniqueAddressOwner(family model.AddressFamily, address string, now time.Time) (*model.Device, error) {
+	cutoff := now.Add(-24 * time.Hour).UTC().Format(TimeLayout)
+	row := s.db.QueryRow(`SELECT `+deviceColumns+` FROM devices d
+		WHERE d.is_hidden = 0 AND d.id = (
+			SELECT min(device_id) FROM device_addresses
+			WHERE family = ? AND address = ? AND (source = 'manual' OR last_seen >= ?)
+			HAVING count(DISTINCT device_id) = 1
+		)`, string(family), address, cutoff)
+	d, err := s.scanDevice(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return d, err
+}
+
 // FindDeviceByAddress returns the device that owns an address.
 func (s *Store) FindDeviceByAddress(family model.AddressFamily, address string) (*model.Device, error) {
 	// A hidden device no longer owns its addresses for identity purposes.

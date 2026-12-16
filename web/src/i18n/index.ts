@@ -21,6 +21,7 @@
 
 import { trafficZh, trafficEn } from '@/features/monitoring/messages'
 import { adaptersZh, adaptersEn } from './adapters'
+import { omadaZh, omadaEn } from './omada'
 import { snapshotsZh, snapshotsEn } from './snapshots'
 
 export type Language = 'zh-CN' | 'en'
@@ -37,6 +38,7 @@ type Dict = Record<string, string>
 const zhCN: Dict = {
   ...trafficZh,
   ...adaptersZh,
+  ...omadaZh,
   ...snapshotsZh,
   'source.wireless': '无线关联',
   // ---- app shell ----
@@ -461,6 +463,7 @@ const zhCN: Dict = {
 const en: Dict = {
   ...trafficEn,
   ...adaptersEn,
+  ...omadaEn,
   ...snapshotsEn,
   'source.wireless': 'Wireless association',
   'app.name': 'Lanory Network',

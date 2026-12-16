@@ -58,16 +58,18 @@ type DeviceIngestor interface {
 // moment discovery needs a topology type. The adapter in the wiring layer
 // converts one to the other.
 type Ingest struct {
-	MAC          string
-	Hostname     string
-	Vendor       string
-	Addresses    []discovery.AddressObservation
-	Source       model.DiscoverySource
-	ObservedAt   time.Time
-	StrongID     string
-	StrongIDType model.IdentityType
-	ClientID     string
-	TypeHint     model.DeviceType
+	MAC            string
+	Hostname       string
+	HostnameSource model.DiscoverySource
+	TypeSource     model.DiscoverySource
+	Vendor         string
+	Addresses      []discovery.AddressObservation
+	Source         model.DiscoverySource
+	ObservedAt     time.Time
+	StrongID       string
+	StrongIDType   model.IdentityType
+	ClientID       string
+	TypeHint       model.DeviceType
 }
 
 // Publisher is the slice of the event bus the engine needs.
@@ -213,6 +215,7 @@ type observationBatch struct {
 	leases     []discovery.LeaseObservation
 	links      []discovery.LinkObservation
 	generic    []discovery.Result
+	mdns       []discovery.Result
 
 	// byMAC collects everything known about one MAC address.
 	byMAC     map[string]*macFacts
@@ -233,12 +236,13 @@ type observationBatch struct {
 
 // macFacts is everything the run learned about a single MAC.
 type macFacts struct {
-	MAC      string
-	Vendor   string
-	Hint     model.DeviceType
-	Hostname string
-	ClientID string
-	Router   bool
+	MAC            string
+	Vendor         string
+	Hint           model.DeviceType
+	Hostname       string
+	HostnameSource model.DiscoverySource
+	ClientID       string
+	Router         bool
 
 	// Ports lists every (bridge, port) the MAC was learned on.
 	Ports []macPort
@@ -358,10 +362,17 @@ func newObservationBatch(results []discovery.Result, at time.Time) *observationB
 		byIP:      map[string]*ipFacts{},
 		at:        at,
 	}
+	var names []discovery.Result
 	for _, r := range results {
 		switch {
+		case r.Source == model.SourceUCI && r.Attributes["kind"] == "static_hostname":
+			names = append(names, r)
 		case r.Interface != nil:
 			b.interfaces = append(b.interfaces, *r.Interface)
+		case r.Address != nil && r.Source == model.SourceMDNS:
+			// A service target can point to an arbitrary address. Keep these
+			// claims separate from observations that establish an identity.
+			b.mdns = append(b.mdns, r)
 		case r.Address != nil && r.Source == model.SourceSSDP:
 			a := r.Address
 			if a.Address == "" || r.Attributes["service"] == "" {
@@ -454,6 +465,7 @@ func newObservationBatch(results []discovery.Result, at time.Time) *observationB
 				f.Lease = r.Lease
 				if r.Lease.Hostname != "" {
 					f.Hostname = r.Lease.Hostname
+					f.HostnameSource = r.Source
 				}
 				if r.Lease.ClientID != "" {
 					f.ClientID = r.Lease.ClientID
@@ -477,9 +489,20 @@ func newObservationBatch(results []discovery.Result, at time.Time) *observationB
 			b.generic = append(b.generic, r)
 			if host := r.Attributes["hostname"]; host != "" {
 				if mac := r.Attributes["mac"]; mac != "" {
-					b.mac(mac, r.Source, r.ObservedAt).Hostname = host
+					f := b.mac(mac, r.Source, r.ObservedAt)
+					f.Hostname, f.HostnameSource = host, r.Source
 				}
 			}
+		}
+	}
+	// A reservation can name a MAC already observed this round. It cannot
+	// create a device, override a lease, move a port or refresh last_seen.
+	for _, hint := range names {
+		mac := database.CanonicalizeMAC(hint.Attributes["mac"])
+		if f := b.byMAC[mac]; f != nil && f.Hostname == "" {
+			f.Hostname, f.HostnameSource = hint.Attributes["hostname"], model.SourceUCI
+			f.addEvidence(evidenceLine{Collector: model.CollectorOpenWRT, EvidenceType: "static_hostname",
+				Raw: fmt.Sprintf("uci dhcp host %s %q", mac, f.Hostname), ObservedAt: hint.ObservedAt})
 		}
 	}
 	return b

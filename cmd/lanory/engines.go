@@ -229,16 +229,18 @@ type ingestorAdapter struct{ e *device.Engine }
 
 func (a ingestorAdapter) Resolve(ing topology.Ingest) (*model.Device, bool, error) {
 	return a.e.Resolve(device.Ingest{
-		MAC:          ing.MAC,
-		Hostname:     ing.Hostname,
-		Vendor:       ing.Vendor,
-		Addresses:    ing.Addresses,
-		Source:       ing.Source,
-		ObservedAt:   ing.ObservedAt,
-		StrongID:     ing.StrongID,
-		StrongIDType: ing.StrongIDType,
-		ClientID:     ing.ClientID,
-		TypeHint:     ing.TypeHint,
+		MAC:            ing.MAC,
+		Hostname:       ing.Hostname,
+		HostnameSource: ing.HostnameSource,
+		TypeSource:     ing.TypeSource,
+		Vendor:         ing.Vendor,
+		Addresses:      ing.Addresses,
+		Source:         ing.Source,
+		ObservedAt:     ing.ObservedAt,
+		StrongID:       ing.StrongID,
+		StrongIDType:   ing.StrongIDType,
+		ClientID:       ing.ClientID,
+		TypeHint:       ing.TypeHint,
 	})
 }
 

@@ -6,7 +6,6 @@ import (
 	"encoding/csv"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -242,23 +241,10 @@ func (a *adapter) bridgePorts(ctx context.Context, body string) ([]discovery.Res
 			continue
 		}
 		left, right, ok := strings.Cut(line, "=")
-		suffix, match := strings.CutPrefix(strings.TrimPrefix(strings.TrimSpace(left), "."), "1.3.6.1.2.1.17.4.3.1.2.")
-		if !ok || !match {
+		if !ok {
 			return nil, errSnapshot
 		}
-		octets := strings.Split(suffix, ".")
-		if len(octets) != 6 {
-			return nil, errSnapshot
-		}
-		hw := make(net.HardwareAddr, 6)
-		for i, v := range octets {
-			n, err := strconv.ParseUint(v, 10, 8)
-			if err != nil {
-				return nil, errSnapshot
-			}
-			hw[i] = byte(n)
-		}
-		mac := adapters.ClientMAC(hw.String())
+		mac := adapters.BridgeMAC("." + strings.TrimPrefix(strings.TrimSpace(left), "."))
 		port, err := strconv.ParseUint(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(right), "INTEGER:")), 10, 16)
 		if err != nil || mac == "" {
 			return nil, errSnapshot

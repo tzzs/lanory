@@ -14,7 +14,7 @@ import (
 func TestEveryShippedAdapterBuilds(t *testing.T) {
 	r := New()
 	vendors := r.Vendors()
-	if !slices.Equal(vendors, []string{"generic", "xiaomi", "tplink", "asus", "huawei", "snmp"}) {
+	if !slices.Equal(vendors, []string{"generic", "xiaomi", "omada", "snmpv3", "tplink", "asus", "huawei", "snmp"}) {
 		t.Fatalf("unexpected vendors: %v", vendors)
 	}
 	for _, vendor := range vendors {

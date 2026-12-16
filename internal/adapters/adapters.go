@@ -42,6 +42,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -198,6 +199,8 @@ const (
 	// CredentialSession is a username/password login that yields a session
 	// cookie or token.
 	CredentialSession CredentialKind = "session"
+	// CredentialUSM is a one-read SNMPv3 authPriv credential.
+	CredentialUSM CredentialKind = "usm"
 )
 
 // Credential is a read-only credential pair for one router.
@@ -207,14 +210,14 @@ const (
 //   - String, GoString, Format and MarshalJSON all redact the secret;
 //   - the fields are unexported so they cannot be reached through reflection
 //     based serialisers such as encoding/json or yaml;
-//   - the only way to read the secret is Secret(), which callers must use at
-//     the exact point of authentication.
+//   - use Secret() and PrivacySecret() only at the point of authentication.
 //
 // There is deliberately no method that returns the credential for logging.
 type Credential struct {
 	kind     CredentialKind
 	username string
 	secret   string
+	privacy  string
 	// configured records whether a secret is present. A Credential with
 	// configured == false must never cause an authentication attempt.
 	configured bool
@@ -224,10 +227,23 @@ type Credential struct {
 // credential of kind CredentialNone, so "no credentials" and "empty credentials"
 // behave identically and no adapter can accidentally try an empty password.
 func NewCredential(kind CredentialKind, username, secret string) Credential {
-	if strings.TrimSpace(secret) == "" {
+	if strings.TrimSpace(secret) == "" || kind == CredentialUSM {
 		return Credential{kind: CredentialNone}
 	}
 	return Credential{kind: kind, username: username, secret: secret, configured: true}
+}
+
+// NewUSMCredential requires a USM name and both authPriv passphrases.
+// Limit sizes in bytes, including multi-byte UTF-8 input.
+func NewUSMCredential(username, auth, privacy string) Credential {
+	valid := func(s string, min, max int) bool {
+		return len(s) >= min && len(s) <= max && strings.TrimSpace(s) != "" &&
+			!strings.ContainsAny(s, "\x00\r\n")
+	}
+	if !valid(username, 1, 32) || !valid(auth, 8, 128) || !valid(privacy, 8, 128) {
+		return NoCredential()
+	}
+	return Credential{kind: CredentialUSM, username: username, secret: auth, privacy: privacy, configured: true}
 }
 
 // NoCredential returns a credential that is not configured.
@@ -252,15 +268,21 @@ func (c Credential) Username() string { return c.username }
 // header for the configured target; never store, log or forward the result.
 func (c Credential) Secret() string { return c.secret }
 
+// PrivacySecret returns the privacy passphrase only for SNMPv3 authPriv.
+func (c Credential) PrivacySecret() string { return c.privacy }
+
 // Reflected checks if an untrusted response contains the configured secret.
 func (c Credential) Reflected(value string) bool {
-	return c.Configured() && strings.Contains(value, c.secret)
+	return c.Configured() && (strings.Contains(value, c.secret) || (c.privacy != "" && strings.Contains(value, c.privacy)))
 }
 
 // Redacted renders a credential for diagnostics.
 func (c Credential) Redacted() string {
 	if !c.configured {
 		return "<no credentials configured>"
+	}
+	if c.kind == CredentialUSM {
+		return "usm <redacted>"
 	}
 	user := c.username
 	if user == "" {
@@ -382,6 +404,13 @@ func SupportsExport(vendor string) bool {
 	return slices.Contains(ExportVendors(), vendor)
 }
 
+var omadaID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
+// ValidOmadaIDs permits only bounded single path segments for both IDs.
+func ValidOmadaIDs(controllerID, siteID string) bool {
+	return omadaID.MatchString(controllerID) && omadaID.MatchString(siteID)
+}
+
 // Config configures one adapter instance.
 type Config struct {
 	// ID identifies the adapter instance, e.g. "xiaomi-living-room". It scopes
@@ -395,6 +424,9 @@ type Config struct {
 	Address string
 	// Port is the management port; zero means the adapter default.
 	Port int
+	// ControllerID and SiteID scope a single Omada Open API read.
+	ControllerID string
+	SiteID       string
 	// Snapshot holds the client export for an offline read. Never persist it.
 	Snapshot string `json:"-"`
 	// Credential is the authentication secret, held in memory only.
@@ -518,9 +550,11 @@ type Status struct {
 	CheckedAt time.Time `json:"checked_at"`
 	// DurationMS is how long the probe took.
 	DurationMS int `json:"duration_ms"`
-	// Requests is the number of HTTP requests the probe made. It is recorded so
+	// Requests is the number of outbound requests the probe made. It is recorded so
 	// tests (and the UI) can prove that a credential-less adapter made none.
 	Requests int `json:"requests"`
+	// Truncated indicates that the adapter reached a read limit.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // Capabilities returns the detected capabilities as strings.
@@ -646,9 +680,9 @@ func ResultSource(vendor string) model.DiscoverySource {
 		return model.SourceXiaomi
 	case "generic":
 		return model.SourceOpenWRT
-	case "snmp":
+	case "snmp", "snmpv3":
 		return model.SourceSNMP
-	case "tplink", "asus", "huawei":
+	case "tplink", "asus", "huawei", "omada":
 		return model.SourceManual
 	default:
 		return model.SourceScan

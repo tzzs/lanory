@@ -396,8 +396,12 @@ func switchOnPort(byID map[string]*model.Device, byPort map[string][]string, key
 // port: a switch, an access point, a mesh node, a router or a firewall.
 func isSwitchLike(d *model.Device) bool {
 	switch d.Type {
+	case model.DeviceTypeRouter:
+		// A product name alone cannot establish the attachment point of
+		// other clients on this port. A manual placement stays authoritative.
+		return d.IsSelf || d.IsManual || d.TypeSource == model.SourceManual
 	case model.DeviceTypeSwitch, model.DeviceTypeWirelessAP,
-		model.DeviceTypeMeshNode, model.DeviceTypeRouter,
+		model.DeviceTypeMeshNode,
 		model.DeviceTypeFirewall:
 		return true
 	}

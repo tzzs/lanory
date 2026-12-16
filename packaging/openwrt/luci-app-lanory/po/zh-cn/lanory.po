@@ -11,3 +11,84 @@ msgstr ""
 
 msgid "Lanory Network Topology"
 msgstr "Lanory 网络拓扑"
+
+msgid "Lanory"
+msgstr "Lanory 网绘"
+
+msgid "Self-hosted home network topology and monitoring. Lanory only reads the router's state; it never changes network configuration."
+msgstr "自托管的家庭网络拓扑与监控。Lanory 仅读取路由器状态，不修改网络配置。"
+
+msgid "Service"
+msgstr "服务"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Start Lanory on boot."
+msgstr "开机启动 Lanory。"
+
+msgid "Listen address"
+msgstr "监听地址"
+
+msgid "Keep 0.0.0.0 for LAN access, or use 127.0.0.1 behind a reverse proxy."
+msgstr "局域网访问可保留 0.0.0.0，使用本机反向代理时可设为 127.0.0.1。"
+
+msgid "Port"
+msgstr "端口"
+
+msgid "Base path"
+msgstr "访问路径前缀"
+
+msgid "Optional URL prefix when mounted behind a reverse proxy, for example /lanory."
+msgstr "使用反向代理时可设置路径前缀，如 /lanory。"
+
+msgid "Data directory"
+msgstr "数据目录"
+
+msgid "Where the database lives. Preserved across upgrades and uninstalls."
+msgstr "数据库存放位置。升级和卸载时保留此目录。"
+
+msgid "Optional discovery"
+msgstr "可选的设备发现方式"
+
+msgid "Read local observations only. Missing tools are reported in discovery status."
+msgstr "仅读取本地观测数据。所需工具缺失时，请查看发现状态。"
+
+msgid "LLDP neighbours"
+msgstr "LLDP 邻居"
+
+msgid "Requires lldpcli."
+msgstr "需要 lldpcli。"
+
+msgid "Cached mDNS services"
+msgstr "已缓存的 mDNS 服务"
+
+msgid "Requires avahi-browse."
+msgstr "需要 avahi-browse。"
+
+msgid "Local Wi-Fi clients"
+msgstr "本机无线终端"
+
+msgid "Reads local hostapd associations. Clients of a separate access point are not included."
+msgstr "读取本机 hostapd 关联表，不包含接在独立无线接入点上的终端。"
+
+msgid "SSDP announcements"
+msgstr "SSDP 公告"
+
+msgid "Listen for multicast announcements on the selected LAN interface."
+msgstr "在选定的局域网接口上监听组播公告。"
+
+msgid "SSDP interface"
+msgstr "SSDP 监听接口"
+
+msgid "Enter a local interface name such as br-lan."
+msgstr "请填写本机接口名称，如 br-lan。"
+
+msgid "Monitoring"
+msgstr "监控"
+
+msgid "Create ICMP probes for discovered devices"
+msgstr "为发现的设备创建 ICMP 探测任务"
+
+msgid "Disabling this setting keeps existing probes."
+msgstr "关闭后保留已有探测任务。"

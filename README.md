@@ -66,7 +66,7 @@ Internet
 | ✅ | [Port traffic and events](docs/traffic.md) | 1h, 6h and 24h charts, bilingual events, search and pagination |
 | ✅ | [Multi-site topology and JSON exchange](docs/sites.md) | HTTPS push with site isolation, read-only file previews |
 | ⚠️ | [LLDP, mDNS, SSDP and wireless association](docs/discovery.md) | opt-in, fixture-tested, hardware compatibility pending |
-| ⚠️ | [Generic, Xiaomi and export adapters](docs/adapters.md) | manual reads, TP-Link, ASUS, Huawei client tables and SNMP bridge tables via file or HTTPS export. No direct SNMP polling |
+| ⚠️ | [Router adapters and bridge tables](docs/adapters.md) | manual Generic, Xiaomi, Omada and SNMPv3 reads. TP-Link, ASUS, Huawei and SNMP exports. Hardware coverage varies |
 | ⚠️ | Active subnet scanning | disabled by default, authorized subnets only |
 
 The honest status of every package is in **[docs/architecture.md](docs/architecture.md#current-status)**.
@@ -226,7 +226,7 @@ Read [docs/development.md](docs/development.md) before your first change, and
 
 ## Roadmap
 
-**[Download 0.2.0](https://github.com/tzzs/lanory/releases/tag/v0.2.0)**
+**[Download 0.2.1](https://github.com/tzzs/lanory/releases/tag/v0.2.1)**
 
 This release adds traffic charts, link evidence, multi-site snapshots and adapter reports.
 Back up the database and review the retention window before upgrading. Old events

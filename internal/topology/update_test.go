@@ -833,3 +833,44 @@ func contains(haystack, needle string) bool {
 	}
 	return false
 }
+
+func TestMiWiFiHintIsExactAndRespectsExplicitType(t *testing.T) {
+	for _, tc := range []struct {
+		hostname string
+		explicit model.DeviceType
+		want     model.DeviceType
+	}{
+		{"MiWIFI", "", model.DeviceTypeRouter},
+		{"miwifi", "", model.DeviceTypeRouter},
+		{"MiWiFi-guest", "", model.DeviceTypeUnknown},
+		{"MiWIFI", model.DeviceTypeSwitch, model.DeviceTypeSwitch},
+	} {
+		if got := typeHint(&macFacts{Hostname: tc.hostname, Hint: tc.explicit}); got != tc.want {
+			t.Errorf("typeHint(%q, %q) = %q, want %q", tc.hostname, tc.explicit, got, tc.want)
+		}
+	}
+}
+
+func TestStaticNameNeedsObservedMACAndDoesNotOverrideLease(t *testing.T) {
+	now := time.Now()
+	mac := "02:11:22:33:44:55"
+	hint := *discovery.NewResult(discovery.ResultGeneric, model.SourceUCI, now)
+	hint.Attributes = map[string]string{"kind": "static_hostname", "mac": mac, "hostname": "MiWIFI"}
+	if len(newObservationBatch([]discovery.Result{hint}, now).byMAC) != 0 {
+		t.Fatal("a static reservation alone created a device")
+	}
+	seen := discovery.Result{Source: model.SourceARP, ObservedAt: now.Add(-time.Minute),
+		Neighbor: &discovery.NeighborObservation{MAC: mac, Address: "192.0.2.17"}}
+	for _, batch := range [][]discovery.Result{{hint, seen}, {seen, hint}} {
+		f := newObservationBatch(batch, now).byMAC[database.CanonicalizeMAC(mac)]
+		if f.Hostname != "MiWIFI" || typeHint(f) != model.DeviceTypeRouter || f.LastSeen != seen.ObservedAt || len(f.Addresses) != 1 {
+			t.Fatalf("unexpected static hint application: %+v", f)
+		}
+	}
+	lease := discovery.Result{Source: model.SourceDHCP, ObservedAt: now,
+		Lease: &discovery.LeaseObservation{MAC: mac, Address: "192.0.2.17", Hostname: "new-name"}}
+	f := newObservationBatch([]discovery.Result{lease, hint}, now).byMAC[database.CanonicalizeMAC(mac)]
+	if f.Hostname != "new-name" {
+		t.Errorf("static name overwrote DHCP name: %s", f.Hostname)
+	}
+}

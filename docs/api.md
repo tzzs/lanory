@@ -414,3 +414,19 @@ even inside a trusted LAN. A snapshot contains `format`, `generated_at`, `demo`,
 evidence, confidence, status, unverified, optional source_port and target_port,
 observed_at). The limit is 1 MiB, 2048 unique nodes and 4096 links. A link must
 reference distinct existing endpoints. Remote data never enters local discovery.
+
+### Manual device reads in 0.2.1
+
+`POST /api/v1/adapters/read` accepts one authorized private IP in `address`.
+Use HTTPS or a local tunnel to Lanory. The request must include the Lanory
+administrator bearer and `X-Requested-With: XMLHttpRequest`. Keep management
+credentials out of URLs. The reader never changes local topology.
+
+| vendor | Additional request fields | Scope |
+| --- | --- | --- |
+| `omada` | `controller_id`, `site_id` (each 1–64 ASCII letters, digits, underscores or hyphens), `secret` (read-only access token) | One [Omada](omada.md) site, HTTPS 443, first 100 clients |
+| `snmpv3` | `username` (1–32 bytes), `secret` and `privacy_secret` (8–128 bytes each) | [BRIDGE-MIB](adapters.md#direct-snmpv3-read), UDP 161, USM SHA-256 and AES-128, up to 512 clients |
+
+Check `outcome` and `truncated` on the report. An HTTP 200 can describe
+an unreachable or rejecting endpoint. The existing `snmp` export profile
+continues to accept table text and never opens an SNMP socket.

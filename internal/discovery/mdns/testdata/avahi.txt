@@ -1,0 +1,8 @@
++;eth1;IPv4;Living\032Room;_airplay._tcp;local
+=;eth1;IPv4;Living\032Room;_airplay._tcp;local;iPhone.local;192.0.2.151;7000;"txtvers=1" "note=private;value"
+=;eth1;IPv6;Living\032Room;_airplay._tcp;local;iPhone.local;2001:db8:100::151;7000;
+=;eth1;IPv4;Living\032Room;_airplay._tcp;local;iPhone.local;192.0.2.151;7000;"txtvers=1"
+=;eth2;IPv4;File\032Share;_smb._tcp;local;client-desktop.local;192.0.2.116;445;
+=;eth1;IPv4;Unconfirmed;_http._tcp;local;unconfirmed.local;192.0.2.253;80;
+=;eth0;IPv4;Upstream;_http._tcp;local;upstream.local;192.0.2.116;80;
+-;eth2;IPv4;File\032Share;_smb._tcp;local

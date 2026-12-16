@@ -207,13 +207,19 @@ func (u *UpdateEngine) applyDevices(ctx context.Context, batch *observationBatch
 			continue
 		}
 		ing := Ingest{
-			MAC:        f.MAC,
-			Vendor:     f.Vendor,
-			Hostname:   f.Hostname,
-			Addresses:  f.Addresses,
-			Source:     dominantSource(f),
-			ObservedAt: f.LastSeen,
-			TypeHint:   typeHint(f),
+			MAC:            f.MAC,
+			Vendor:         f.Vendor,
+			Hostname:       f.Hostname,
+			HostnameSource: f.HostnameSource,
+			Addresses:      f.Addresses,
+			Source:         dominantSource(f),
+			ObservedAt:     f.LastSeen,
+			TypeHint:       typeHint(f),
+		}
+		if f.Hint == "" {
+			ing.TypeSource = f.HostnameSource
+		} else {
+			ing.TypeSource = model.SourceLLDP
 		}
 		if f.ClientID != "" {
 			ing.ClientID = f.ClientID
@@ -296,6 +302,41 @@ func (u *UpdateEngine) applyDevices(ctx context.Context, batch *observationBatch
 		}
 		f.deviceID = dev.ID
 		u.saveAddressEvidence(f, res)
+	}
+
+	// Avahi supplies advertised targets, not a verified sender address.
+	// Attach evidence only after independently observed addresses have been
+	// resolved. Never assign a name, create a device or schedule a probe here.
+	for _, r := range batch.mdns {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		a := r.Address
+		if a.Address == "" || a.Interface == "" || wanPorts[a.Interface] || r.Attributes["service"] == "" {
+			continue
+		}
+		dev, err := u.store.UniqueAddressOwner(a.Family, a.Address, batch.at)
+		if err != nil {
+			if !isNotFound(err) {
+				res.Errors = append(res.Errors, err)
+			}
+			continue
+		}
+		if dev.IsSelf {
+			continue
+		}
+		if err := u.store.AddDeviceSource(dev.ID, model.SourceMDNS); err != nil {
+			res.Errors = append(res.Errors, err)
+		}
+		if err := u.store.SaveEvidence(&model.DiscoveryEvidence{
+			Collector: model.CollectorMDNS, SubjectType: "device", SubjectID: dev.ID,
+			EvidenceType: "mdns", ObservedAt: nonzero(r.ObservedAt, batch.at),
+			RawData: fmt.Sprintf("%s dev %q host %q service %q port %s", a.Address, a.Interface, a.Hostname, r.Attributes["service"], r.Attributes["port"]),
+		}); err != nil {
+			res.Errors = append(res.Errors, err)
+		} else {
+			res.EvidenceSaved++
+		}
 	}
 	return nil
 }
@@ -829,6 +870,10 @@ func typeHint(f *macFacts) model.DeviceType {
 	switch {
 	case h == "":
 		return model.DeviceTypeUnknown
+	// MiWiFi is a router product hint. It does not identify the operating
+	// mode, prove wireless associations or cause a management request.
+	case h == "miwifi":
+		return model.DeviceTypeRouter
 	case strings.Contains(h, "iphone"), strings.Contains(h, "android"),
 		strings.Contains(h, "pixel"), strings.Contains(h, "galaxy"):
 		return model.DeviceTypeSmartphone

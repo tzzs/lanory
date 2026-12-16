@@ -2,8 +2,10 @@ package mdns
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,8 +13,7 @@ import (
 	"github.com/lanory/lanory/internal/model"
 )
 
-// avahiOutput is the parseable (`-p`) output of
-// `avahi-browse -a -t -r -p`, with a resolved service per host.
+// avahiOutput preserves Lanory's older two-line fixture format.
 const avahiOutput = `+;eth1;IPv4;iPhone;_airplay._tcp;local
 +;eth1;IPv4;iPhone;_raop._tcp;local
 =;eth1;IPv4;iPhone;_airplay._tcp;local
@@ -93,7 +94,7 @@ func TestCollectAnnouncements(t *testing.T) {
 		t.Error("mDNS must rank below the FDB")
 	}
 
-	// The hostnames are what the identity engine uses to name devices.
+	// Hostnames remain available as service evidence.
 	hosts := map[string]bool{}
 	for _, a := range generic {
 		hosts[a["hostname"]] = true
@@ -183,5 +184,67 @@ func TestNameAndCapabilities(t *testing.T) {
 	}
 	if c.Description() == "" {
 		t.Fatal("expected a description")
+	}
+}
+
+func TestAvahiNativeOutput(t *testing.T) {
+	data, err := os.ReadFile("testdata/avahi.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := ParseAvahiBrowse(data)
+	if len(records) != 5 {
+		t.Fatalf("expected duplicate coalescing with both IP families retained: %+v", records)
+	}
+	if got := records[0]; got.Interface != "eth1" || got.Hostname != "iPhone" || got.Service != "_airplay._tcp" || got.Address != "192.0.2.151" || got.Port != 7000 {
+		t.Fatalf("incorrect resolved record: %+v", got)
+	}
+	if records[1].Address != "2001:db8:100::151" {
+		t.Fatalf("missing second address: %+v", records)
+	}
+}
+
+func TestUnusableAvahiRecords(t *testing.T) {
+	rows := ParseAvahiBrowse([]byte(`=;eth2;IPv4;File;_smb._tcp;local;client-desktop.local;192.0.2.116;445oops;
+=;eth2;IPv4;File;_smb._tcp;local;client-desktop.local;192.0.2.116;65536;
+=;eth2;IPv4;File;_smb._tcp;local;client-desktop.local;224.0.0.251;445;
+=;eth2;IPv6;File;_smb._tcp;local;client-desktop.local;192.0.2.116;445;
+=;eth2;IPv4;File;_smb._tcp;local;client-desktop.local;invalid;445;
+=;eth2;IPv4;File;_smb._tcp;local
++;eth2;IPv4;File;_smb._tcp;local
+`))
+	if len(rows) != 0 {
+		t.Fatalf("accepted invalid resolutions: %+v", rows)
+	}
+}
+
+func TestBrowserFailureIsNotAnEmptyCache(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	if err := os.WriteFile(filepath.Join(dir, "dns-sd"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := New()
+	if c.Supported() {
+		t.Fatal("service-type listing cannot supply addresses")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "avahi-browse"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := c.Collect(t.Context()); err == nil || len(rows) != 0 {
+		t.Fatalf("unavailable daemon should fail collection: %v, %v", rows, err)
+	}
+}
+
+func TestDistinctServiceBudget(t *testing.T) {
+	var data strings.Builder
+	for port := 1; port <= maxServices+1; port++ {
+		for range 2 {
+			fmt.Fprintf(&data, "=;eth2;IPv4;File;_smb._tcp;local;client-desktop.local;192.0.2.116;%d;\n", port)
+		}
+	}
+	rows := ParseAvahiBrowse([]byte(data.String()))
+	if len(rows) != maxServices || rows[len(rows)-1].Port != maxServices {
+		t.Fatalf("duplicate or excess service used the budget: %d records", len(rows))
 	}
 }

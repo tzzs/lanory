@@ -15,11 +15,11 @@
 # menu.d node), luasrc/ is installed by luci.mk under $(LUCI_LIBRARYDIR).
 
 LUCI_TITLE:=LuCI support for Lanory
-LUCI_DEPENDS:=+luci-base +luci-lua-runtime +curl +lanory
+LUCI_DEPENDS:=+luci-base +luci-lua-runtime +luci-compat +curl +lanory
 LUCI_PKGARCH:=all
 
 PKG_NAME:=luci-app-lanory
-PKG_VERSION:=0.2.0
+PKG_VERSION:=0.2.1
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 

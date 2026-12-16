@@ -372,7 +372,7 @@ func TestRunAllHelper(t *testing.T) {
 
 func TestOptionalLinkCollectorsRequireOptIn(t *testing.T) {
 	cfg := config.Default()
-	for _, name := range []string{model.CollectorSSDP, model.CollectorWireless, model.CollectorLLDP} {
+	for _, name := range []string{model.CollectorSSDP, model.CollectorWireless, model.CollectorLLDP, model.CollectorMDNS} {
 		r := NewRegistry(cfg)
 		collector := newFake(name, true)
 		r.Register(collector)

@@ -481,7 +481,7 @@ func (r *Registry) selectCollectors(names []string) []Collector {
 			// A manual refresh must not opt the host into multicast or
 			// reading optional association and neighbour tables.
 			switch c.Name() {
-			case model.CollectorSSDP, model.CollectorWireless, model.CollectorLLDP:
+			case model.CollectorSSDP, model.CollectorWireless, model.CollectorLLDP, model.CollectorMDNS:
 				if !r.enabled[c.Name()] {
 					continue
 				}

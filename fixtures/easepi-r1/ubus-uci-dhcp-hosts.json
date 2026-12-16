@@ -1,0 +1,15 @@
+{
+  "values": {
+    "test_router": {
+      ".type": "host",
+      "name": "MiWIFI",
+      "mac": ["04:11:22:33:44:24"]
+    },
+    "test_reservation": {
+      ".type": "host",
+      "name": "MiWIFI",
+      "mac": "02:11:22:33:44:55",
+      "ip": "192.0.2.18"
+    }
+  }
+}

@@ -56,6 +56,7 @@ type Collector struct {
 	// uciPath, ipLinkPath, ubusDevicePath and ubusInterfacePath override the
 	// live commands with fixture files. They are the seam the fixture tests
 	// use; empty means run the real command.
+	hostnamesPath     string
 	uciPath           string
 	ipLinkPath        string
 	ubusDevicePath    string
@@ -82,7 +83,7 @@ func New() *Collector {
 		"OpenWrt/iStoreOS interfaces, addresses, bridge membership and link state",
 		false, // support is probed in Supported()
 		discovery.CapInterfaces, discovery.CapIPv4, discovery.CapIPv6,
-		discovery.CapMAC, discovery.CapLinks,
+		discovery.CapMAC, discovery.CapLinks, discovery.CapHostname,
 	)
 	return c
 }
@@ -287,7 +288,7 @@ func (c *Collector) Collect(ctx context.Context) ([]discovery.Result, error) {
 			}
 		}
 	}
-	return out, nil
+	return append(out, c.staticHostnames(ctx, now)...), nil
 }
 
 // hostResult reports the identity of the machine Lanory runs on.
