@@ -60,6 +60,14 @@ jobs:
           fi
       - run: go vet ./...
       - run: go build ./...
+      - name: Exercise SNMPv3 against an isolated loopback agent
+        run: |
+          # Never start the distribution service. The Go test starts a
+          # temporary process with only its own fixture configuration.
+          sudo systemctl mask snmpd.service
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends snmpd
+          LANORY_TEST_SNMPD=/usr/sbin/snmpd go test -count=1 -v -run '^TestNetSNMP$' ./internal/adapters/snmpv3
       - run: go test ./... -count=1 -timeout 10m
       - run: go test ./... -count=1 -race -timeout 15m
         env:
@@ -237,7 +245,9 @@ jobs:
           TAG: v${{ needs.plan.outputs.version }}
           PRERELEASE: ${{ needs.plan.outputs.prerelease }}
         run: |
-          sha256sum --check SHA256SUMS
+          # The package job already checked the full architecture matrix.
+          # Reject missing, unexpected or corrupted packages before tagging.
+          sha256sum -- *.ipk *.apk | diff -u SHA256SUMS -
           repo="repos/$GITHUB_REPOSITORY"
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
             # Create a tag only for a new VERSION. Never move an existing tag.
@@ -267,7 +277,6 @@ jobs:
           id=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
           assets="$repo/releases/$id/assets"
           files=(./*.apk ./*.ipk SHA256SUMS)
-          [[ ${#files[@]} == 10 ]]
           existing=$(gh api "$assets" --jq '.[].name')
           for file in "${files[@]}"; do
             if ! grep -Fxq "${file##*/}" <<< "$existing"; then
@@ -294,6 +303,6 @@ jobs:
           TAG: v${{ needs.plan.outputs.version }}
         run: |
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY"
-          files=(*.apk *.ipk)
-          [[ ${#files[@]} == 9 ]]
+          test -s SHA256SUMS
+          [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha) == "$GITHUB_SHA" ]]
           sha256sum -- *.ipk *.apk | diff -u SHA256SUMS -

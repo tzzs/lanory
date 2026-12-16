@@ -30,7 +30,9 @@ func (b *observationBatch) addLocalLink(r discovery.Result) {
 	switch {
 	case r.Source == model.SourceLLDP && link.LinkType == model.EdgeTypePhysicalLink:
 		f := b.mac(mac, r.Source, at)
-		f.Hostname = discovery.FirstNonEmpty(link.Extra["system_name"], f.Hostname)
+		if host := link.Extra["system_name"]; host != "" {
+			f.Hostname, f.HostnameSource = host, model.SourceLLDP
+		}
 		f.Vendor = link.Extra["manufacturer"]
 		// A multi-function router/AP may be a bridge too. Only suggest
 		// switch when the sole enabled capability is bridging.

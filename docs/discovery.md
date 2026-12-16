@@ -11,6 +11,7 @@ because most of Lanory's UI quality comes from being honest here.
 - [Limits, with the reason](#limits-with-the-reason)
 - [Adapters: the vendor API path](#adapters-the-vendor-api-path)
 - [Configuration](#configuration)
+- [Replaying optional discovery](#replaying-optional-discovery)
 - [Implementation status](#implementation-status)
 
 ## What discovery is not
@@ -153,13 +154,20 @@ can still probe discovered addresses when enabled.
 
 ### mDNS — `internal/discovery/mdns`
 
-Observes mDNS announcements on the LAN.
+Enable `collectors.mdns` to read resolved services from the local Avahi
+daemon using `avahi-browse -a -c -r -p -k`. The browser stops on cache
+exhaustion. Avahi manages service resolution itself, so keep this option
+disabled if the host must never issue mDNS queries. A missing browser skips
+collection. A browser failure is reported separately from an empty cache.
+A host with only `dns-sd -B` lacks the resolved records this collector needs.
 
-Proves: a hostname and often a service type (`_airplay._tcp`, `_ipp._tcp`),
-which is good type evidence ("this is an Apple TV", "this is a printer").
-
-Does not prove: the IP→port relation, and it is noisy — many devices announce
-several times an hour, and some announce nothing. Disabled by default.
+Each run retains up to 512 distinct local service resolutions, including
+the interface, advertised hostname, service type, IP and port. It discards
+instance labels, TXT contents and link-local addresses. Lanory attaches
+evidence only to an existing device with a matching address and ignores
+the router itself and observations from known WAN interfaces. Advertised
+targets cannot create devices, rename them, add physical links or establish
+reachability.
 
 ### Vendor adapters — `internal/adapters/*`
 
@@ -365,7 +373,7 @@ collectors:
   dhcp: true
   fdb: true
   lldp: false              # needs lldpd + multicast
-  mdns: false              # noisy
+  mdns: false              # resolved Avahi services
   ssdp: false              # passive IPv4 announcements only
   ssdp_interface: "br-lan"
   wireless: false          # local OpenWrt hostapd via ubus
@@ -377,11 +385,36 @@ Environment overrides use the `LANORY_` prefix, e.g.
 `LANORY_DISCOVERY_INTERVAL=30m`. The Web UI writes a third layer into
 `app_settings`, which wins over both.
 
-On OpenWrt, set the `lldp`, `wireless`, `ssdp` and `ssdp_interface` options
+On OpenWrt, set the `lldp`, `wireless`, `mdns`, `ssdp` and `ssdp_interface` options
 under `config discovery 'discovery'` in `/etc/config/lanory` when generating
-YAML from UCI. All three collectors default to off. A manual scan request
+YAML from UCI. All four collectors default to off. A manual scan request
 cannot enable them. Turning one off preserves previously observed devices and
 links, including their last observation times.
+
+## Replaying optional discovery
+
+Run the CLI and SQLite integration test from the repository root. It uses
+the sanitized router snapshot, an added simulated radio and fixture-backed
+executables for `ubus`, `lldpcli` and `avahi-browse`. The test runs the
+collectors twice, checks device and edge evidence, and distinguishes an
+incomplete LLDP read from a successful empty table.
+
+```sh
+go test -count=1 ./internal/integration -run '^TestPassiveDiscoveryReplay$'
+```
+
+To exercise the OpenWrt IPC path, use a local Linux amd64 OpenWrt image
+containing BusyBox, `ubus`, `ubusd` and `rpcd` with executable plugin support.
+The script never pulls an image. It starts a read-only container with
+`--network none`, drops all capabilities and loads only test assets into
+temporary storage. A synthetic `hostapd.phy0-ap0` object supplies the radio
+table over the real local ubus socket. The test still replays LLDP and
+Avahi output. Radio drivers, physical neighbours and multicast reception
+require separate hardware checks.
+
+```sh
+sh scripts/ci/passive-openwrt.sh lanory-test-root:24.10.4
+```
 
 ## Implementation status
 
@@ -393,11 +426,20 @@ links, including their last observation times.
 | NDP | yes | fixture tests | IPv6 link-local kept as evidence |
 | DHCP leases | yes | fixture tests | missing file → `Supported() == false` |
 | LLDP | yes, opt-in | JSON replay and SQLite topology tests | no real LLDP network in CI |
-| local wireless | yes, opt-in | ubus replay and SQLite topology tests | no real AP in CI |
-| mDNS | yes, opt-in | parser tests | no real multicast network in CI |
+| local wireless | yes, opt-in | CLI replay, optional OpenWrt ubus lab and SQLite topology tests | no real AP in CI |
+| mDNS | yes, opt-in | Avahi CLI replay and SQLite evidence tests | no real multicast network in CI |
 | SSDP | yes, opt-in | datagram replay and SQLite evidence tests | no real multicast network in CI |
-| SNMP | BRIDGE-MIB exports | simulated rows and HTTPS | native polling remains reserved |
-| TP-Link / ASUS / Huawei | CSV / TSV exports | simulated rows and HTTPS | optional Lanory export endpoint |
+| SNMP | BRIDGE-MIB exports and manual SNMPv3 | local Net-SNMP agent and HTTPS fixtures | no background polling |
+| TP-Link / ASUS / Huawei | CSV / TSV exports, [Omada](omada.md) Open API | simulated rows and HTTPS | private firmware APIs unverified |
 | active scan | partial | unit tests | not the recommended mode |
 | generic adapter | yes | HTTP test server | claims no client capability |
 | Xiaomi adapter | yes | fake device | **not tested against hardware** |
+
+
+On OpenWrt, the collector can read local DHCP host names through
+`ubus call uci get '{"config":"dhcp","type":"host"}'`. A static name fills
+in a missing name for a MAC observed independently in the same round.
+Conflicting assignments are ignored. A reservation alone creates no device,
+address, online state or edge. An exact MiWiFi name is a router type hint,
+subject to the same manual and locked identity rules as other hints. It
+cannot establish AP mode, NAT or client associations.

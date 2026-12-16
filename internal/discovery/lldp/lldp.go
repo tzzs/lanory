@@ -230,6 +230,9 @@ func ParseLLDPJSON(data []byte) ([]Neighbour, error) {
 			return nil, err
 		}
 		for _, table := range tables {
+			if table == nil {
+				return nil, fmt.Errorf("lldp: missing interface table")
+			}
 			for _, iface := range slices.Sorted(maps.Keys(table)) {
 				for _, entry := range table[iface] {
 					if err := entry.appendTo(&out, iface); err != nil {
@@ -247,6 +250,9 @@ func ParseLLDPJSON(data []byte) ([]Neighbour, error) {
 		if err := json.Unmarshal(root.LLDP[iface], &legacy); err != nil {
 			return nil, err
 		}
+		if legacy.Interface == nil {
+			return nil, fmt.Errorf("lldp: unrecognised neighbour table")
+		}
 		for _, key := range slices.Sorted(maps.Keys(legacy.Interface)) {
 			if err := legacy.Interface[key].appendTo(&out, iface); err != nil {
 				return nil, err
@@ -260,35 +266,43 @@ func (entry peer) appendTo(out *[]Neighbour, iface string) error {
 	if entry.Via != "" && !strings.EqualFold(entry.Via, "LLDP") {
 		return nil
 	}
+	if strings.TrimSpace(iface) == "" || len(entry.Chassis) == 0 || len(entry.Port) != 1 || strings.TrimSpace(entry.Port[0].ID.Value) == "" {
+		return fmt.Errorf("lldp: incomplete neighbour entry")
+	}
 	var ch chassis
-	if len(entry.Chassis) > 0 {
-		var values oneOrMany[chassis]
-		if err := json.Unmarshal(entry.Chassis, &values); err != nil {
+	var values oneOrMany[chassis]
+	if err := json.Unmarshal(entry.Chassis, &values); err != nil {
+		return err
+	}
+	if len(values) != 1 {
+		return fmt.Errorf("lldp: expected one chassis")
+	}
+	ch = values[0]
+	if ch.ID.Value == "" && entry.Chassis[0] == '{' {
+		var named map[string]chassis
+		if err := json.Unmarshal(entry.Chassis, &named); err != nil {
 			return err
 		}
-		if len(values) > 0 {
-			ch = values[0]
+		// Multiple chassis without a port mapping would be ambiguous.
+		if len(named) != 1 {
+			return fmt.Errorf("lldp: ambiguous chassis map")
 		}
-		if ch.ID.Value == "" && entry.Chassis[0] == '{' {
-			var named map[string]chassis
-			if err := json.Unmarshal(entry.Chassis, &named); err != nil {
-				return err
-			}
-			// Multiple chassis without a port mapping would be ambiguous.
-			if len(named) != 1 {
-				return nil
-			}
-			for name, info := range named {
-				ch = info
-				if ch.Name == "" {
-					ch.Name = name
-				}
+		for name, info := range named {
+			ch = info
+			if ch.Name == "" {
+				ch.Name = name
 			}
 		}
+	}
+	if strings.TrimSpace(ch.ID.Value) == "" {
+		return fmt.Errorf("lldp: missing chassis identifier")
 	}
 	n := Neighbour{Interface: iface, ChassisID: ch.ID.Value, SystemName: ch.Name, Manufacturer: ch.Manufacturer}
 	if strings.EqualFold(ch.ID.Type, "mac") {
 		n.ChassisMAC = parsers.StationMAC(ch.ID.Value)
+		if n.ChassisMAC == "" {
+			return fmt.Errorf("lldp: malformed chassis MAC")
+		}
 	}
 	for _, cap := range ch.Capabilities {
 		if cap.Enabled {
@@ -296,10 +310,8 @@ func (entry peer) appendTo(out *[]Neighbour, iface string) error {
 		}
 	}
 	slices.Sort(n.Capabilities)
-	if len(entry.Port) > 0 {
-		n.PortID = entry.Port[0].ID.Value
-		n.PortDescription = entry.Port[0].Descr
-	}
+	n.PortID = entry.Port[0].ID.Value
+	n.PortDescription = entry.Port[0].Descr
 	*out = append(*out, n)
 	return nil
 }

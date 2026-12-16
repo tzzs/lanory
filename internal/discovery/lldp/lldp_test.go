@@ -248,3 +248,25 @@ type discoveryLink struct {
 	confidence float64
 	systemName string
 }
+
+func TestIncompleteTableCannotDisproveNeighbours(t *testing.T) {
+	for _, input := range []string{
+		`{"lldp":{"interface":null}}`,
+		`{"lldp":{"interface":{"eth1":null}}}`,
+		`{"lldp":{"interface":{"eth1":{"chassis":null}}}}`,
+		`{"lldp":{"interface":{"eth1":{"port":null}}}}`,
+		`{"lldp":{"interface":{"eth1":{"chassis":{},"port":{"id":{"value":"eth0"}}}}}}`,
+		`{"lldp":{"interface":{"eth1":{"chassis":{"id":{"value":"client"}},"port":null}}}}`,
+		`{"lldp":{"interface":{"eth1":{"via":"LLDP"}}}}`,
+		`{"lldp":{"eth1":{"unknown":[]}}}`,
+	} {
+		if rows, err := ParseLLDPJSON([]byte(input)); err == nil || len(rows) != 0 {
+			t.Errorf("accepted incomplete table %s: %+v, %v", input, rows, err)
+		}
+	}
+	for _, input := range []string{`{"lldp":{}}`, `{"lldp":{"interface":[]}}`} {
+		if rows, err := ParseLLDPJSON([]byte(input)); err != nil || len(rows) != 0 {
+			t.Errorf("rejected empty table %s: %+v, %v", input, rows, err)
+		}
+	}
+}

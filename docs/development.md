@@ -97,8 +97,11 @@ Conventions:
 Some conventions that used to be listed here are enforced mechanically instead
 (`internal/archguard`, part of `go test ./...`, plus the CI `gofmt` step): every
 exported symbol has a doc comment; the direct dependency set is exactly
-`modernc.org/sqlite`, `gopkg.in/yaml.v3` and `golang.org/x/net` (extend
-`allowedDirectDependencies` and justify the fourth in the PR);
+`modernc.org/sqlite`, `gopkg.in/yaml.v3`, `golang.org/x/net` and `github.com/gosnmp/gosnmp`.
+GoSNMP supplies BER encoding, USM authentication and privacy for the manual
+SNMPv3 reader. This avoids maintaining protocol cryptography in Lanory. The
+reader disables password caching. Extend `allowedDirectDependencies` and
+justify any new module in its PR. Files under
 `fixtures/private/`, `docs/lanory.md`, database files and build output are
 never committed; `gofmt -l cmd internal` is empty.
 

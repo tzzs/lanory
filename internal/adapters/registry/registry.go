@@ -10,7 +10,9 @@ package registry
 import (
 	"github.com/lanory/lanory/internal/adapters"
 	"github.com/lanory/lanory/internal/adapters/generic"
+	"github.com/lanory/lanory/internal/adapters/omada"
 	"github.com/lanory/lanory/internal/adapters/snapshot"
+	"github.com/lanory/lanory/internal/adapters/snmpv3"
 	"github.com/lanory/lanory/internal/adapters/xiaomi"
 )
 
@@ -23,6 +25,8 @@ func New() *adapters.Registry {
 	r := adapters.NewRegistry()
 	r.Register(generic.Name, generic.New)
 	r.Register(xiaomi.Name, xiaomi.New)
+	r.Register(omada.Name, omada.New)
+	r.Register(snmpv3.Name, snmpv3.New)
 	for _, vendor := range adapters.ExportVendors() {
 		r.Register(vendor, snapshot.New)
 	}

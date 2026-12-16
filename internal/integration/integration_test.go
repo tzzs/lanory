@@ -137,16 +137,18 @@ type ingestor struct{ e *device.Engine }
 
 func (i ingestor) Resolve(in topology.Ingest) (*model.Device, bool, error) {
 	return i.e.Resolve(device.Ingest{
-		MAC:          in.MAC,
-		Hostname:     in.Hostname,
-		Vendor:       in.Vendor,
-		Addresses:    in.Addresses,
-		Source:       in.Source,
-		ObservedAt:   in.ObservedAt,
-		StrongID:     in.StrongID,
-		StrongIDType: in.StrongIDType,
-		ClientID:     in.ClientID,
-		TypeHint:     in.TypeHint,
+		MAC:            in.MAC,
+		Hostname:       in.Hostname,
+		HostnameSource: in.HostnameSource,
+		TypeSource:     in.TypeSource,
+		Vendor:         in.Vendor,
+		Addresses:      in.Addresses,
+		Source:         in.Source,
+		ObservedAt:     in.ObservedAt,
+		StrongID:       in.StrongID,
+		StrongIDType:   in.StrongIDType,
+		ClientID:       in.ClientID,
+		TypeHint:       in.TypeHint,
 	})
 }
 

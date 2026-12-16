@@ -30,7 +30,7 @@ import sys
 import tarfile
 import zlib
 
-from mkpackage import package_versions
+from mkpackage import package_versions, luci_payload
 
 FAIL = 0
 
@@ -113,6 +113,18 @@ def check_ipk(path: str, binary_path: str | None) -> None:
         ok(f"{name}: control has all required fields")
 
     dependencies = {item.strip() for item in fields.get("Depends", "").split(",")}
+    if name.startswith("luci-app-lanory_"):
+        if fields.get("Package") != "luci-app-lanory" or fields.get("Architecture") != "all" or (
+            name != f"luci-app-lanory_{fields.get('Version')}_all.ipk"
+        ):
+            fail(f"{name}: wrong package identity")
+        if dependencies != {"lanory", "luci-base", "luci-lua-runtime", "luci-compat", "curl"}:
+            fail(f"{name}: incorrect LuCI dependencies")
+        for script in ("postinst", "prerm"):
+            if script not in control.getnames() or not control.getmember(script).mode & 0o111:
+                fail(f"{name}: missing or non-executable {script}")
+        check_luci_data(name, data_tar)
+        return
     if dependencies != {"libc", "ip-full", "ip-bridge", "ubus", "ca-bundle"}:
         fail(f"{name}: incorrect OpenWrt 24.10 runtime dependencies {dependencies}")
 
@@ -209,6 +221,16 @@ def check_luci_apk(path: str) -> None:
             else:
                 ok(f"{name}: {script} present and executable")
 
+    if set(fields.get("depend", [])) != {"lanory", "luci-base", "luci-lua-runtime", "luci-compat", "curl"}:
+        fail(f"{name}: incorrect LuCI dependencies")
+    check_luci_data(name, tar)
+
+
+def check_luci_data(name: str, tar: tarfile.TarFile) -> None:
+    names = tar.getnames()
+    for path, mode, data in luci_payload()[0]:
+        if path in names and (tar.getmember(path).mode != mode or tar.extractfile(path).read() != data):
+            fail(f"{name}: wrong mode or content for {path}")
     # The menu node's ACL group must come from a file rpcd reads. Without it the
     # group does not exist, `depends.acl` is unsatisfied and the entry is
     # dropped from the menu - the exact bug that made the package invisible.
@@ -221,13 +243,6 @@ def check_luci_apk(path: str) -> None:
             fail(f"{name}: rpcd ACL has no luci-app-lanory group; the menu node stays unsatisfied")
     else:
         fail(f"{name}: ships no rpcd ACL file; the luci-app-lanory group does not exist")
-
-    deps = " ".join(fields.get("depend", []))
-    for needed in ("luci-lua-runtime", "curl"):
-        if needed in deps:
-            ok(f"{name}: depends on {needed}")
-        else:
-            fail(f"{name}: does not depend on {needed}; the LuCI pages break without it")
 
     menu_path = "usr/share/luci/menu.d/luci-app-lanory.json"
     if menu_path in names:
@@ -257,7 +272,7 @@ def check_luci_apk(path: str) -> None:
     if catalog_path in names:
         catalog = tar.extractfile(catalog_path).read()
         payload_offset = int.from_bytes(catalog[-4:], "big") if len(catalog) >= 4 else -1
-        if len(catalog) >= 20 and payload_offset == len(catalog) - 20 and payload_offset % 4 == 0:
+        if 0 < payload_offset <= len(catalog) - 20 and (len(catalog) - 4 - payload_offset) % 16 == 0 and payload_offset % 4 == 0:
             ok(f"{name}: LuCI translation catalog has an aligned index")
         else:
             fail(f"{name}: LuCI translation catalog has an invalid LMO layout")
@@ -419,7 +434,7 @@ def main() -> int:
     }
     if version:
         ipk_version, apk_version = package_versions(version)
-        expected = {f"luci-app-lanory-{apk_version}.apk"}
+        expected = {f"luci-app-lanory-{apk_version}.apk", f"luci-app-lanory_{ipk_version}_all.ipk"}
         for arch in arches:
             expected.add(f"lanory_{ipk_version}_{arch}.ipk")
             expected.add(f"{arch}-lanory-{apk_version}.apk")
@@ -430,7 +445,7 @@ def main() -> int:
 
     def binary_for(path: str) -> str | None:
         base = os.path.basename(path)
-        if base.startswith("luci-app-lanory-"):
+        if base.startswith(("luci-app-lanory-", "luci-app-lanory_")):
             return None
         for arch, goarch in arches.items():
             if base.startswith(f"{arch}-lanory-") or base.endswith(f"_{arch}.ipk"):

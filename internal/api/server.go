@@ -38,7 +38,7 @@ import (
 // Version is the Lanory release reported by /api/v1/health.
 //
 // It is overridden at build time with -ldflags "-X main.version=...".
-var Version = "0.2.0"
+var Version = "0.2.1"
 
 // apiPrefix is the base path of every documented route. When
 // ServerConfig.BasePath is set, routes are additionally mounted under it so a

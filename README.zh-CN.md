@@ -64,7 +64,7 @@ Internet
 | ✅ | [端口流量与事件](docs/traffic.md) | 1、6、24 小时曲线，双语事件，搜索和翻页 |
 | ✅ | [多站点和拓扑导入导出](docs/sites.md) | HTTPS 单向上报、按站点隔离、JSON 只读预览 |
 | ⚠️ | [LLDP、mDNS、SSDP 和无线关联](docs/discovery.md) | 默认关闭，测试覆盖样本重放，现场兼容性待确认 |
-| ⚠️ | [Generic、小米和导出适配器](docs/adapters.md) | 通用与小米按需读取。TP-Link、华硕、华为客户端表和 SNMP 桥表支持文件或 HTTPS 导出，无直接 SNMP 轮询 |
+| ⚠️ | [路由器适配器与网桥表](docs/adapters.md) | 通用、小米、Omada 和 SNMPv3 按需读取。支持 TP-Link、华硕、华为和 SNMP 导出，具体型号兼容性待验证 |
 | ⚠️ | 主动网段扫描 | 默认关闭，仅限获授权网段 |
 
 每个软件包的真实状态见 **[docs/architecture.md](docs/architecture.md#current-status)**。
@@ -213,7 +213,7 @@ fixtures/easepi-r1/    脱敏参考网络，测试与 Demo 模式共用
 
 ## 路线图
 
-**[下载 0.2.0](https://github.com/tzzs/lanory/releases/tag/v0.2.0)**
+**[下载 0.2.1](https://github.com/tzzs/lanory/releases/tag/v0.2.1)**
 
 本版加入端口流量、链路证据、多站点快照与适配器。升级前请备份数据库并检查保留天数。
 旧事件和原始证据在启动时也会按保留设置清理。后续验证重点为厂商固件、真实无线和组播环境以及长期运行。

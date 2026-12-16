@@ -2,9 +2,11 @@
 
 ## Status of this directory
 
-The 0.2 candidate passed installation and removal with opkg in an OpenWrt
-24.10.4 x86_64 rootfs. On iStoreOS 25.12.6 ARM64, apk installed both
-packages in a temporary root, upgraded from 0.1.7, then removed them.
+The 0.2.1 service and LuCI IPKs passed installation and removal with opkg
+in an OpenWrt 24.10.4 x86_64 rootfs. Login, service settings, CSRF and
+the access-group checks were exercised with two restricted accounts.
+On iStoreOS 25.12.6 ARM64, apk installed both packages in a temporary
+root, upgraded from 0.2.0, then removed them.
 Package scripts were disabled on the router. The new binary ran on a separate
 loopback port with a temporary database. See [acceptance](../../docs/acceptance.md).
 
@@ -57,7 +59,13 @@ Optional: `luci-app-lanory` adds a localized menu entry under **Services → Lan
 - `lanory` — the service. This is a **new** package: it is not in the official
   `packages` feed, not in `luci`, and not in the iStoreOS feed. You build it from
   this tree.
-- `luci-app-lanory` — optional LuCI companion.
+- `luci-app-lanory` — optional LuCI companion. Use
+  `luci-app-lanory_<version>_all.ipk` with opkg or
+  `luci-app-lanory-<version>.apk` with apk. It needs the service, luci-base,
+  luci-lua-runtime, luci-compat (for `luci.cbi`) and curl.
+  `make packages-all` builds the eight service packages and both companions.
+  The service settings page exposes optional local collectors and automatic
+  ICMP probe creation. Disabling creation preserves existing probes.
 
 ## Dependencies
 
@@ -78,8 +86,7 @@ firewall hint).
 
 ## Target architecture
 
-The package declares `PKGARCH:=all` and `GO_PKG`, so the OpenWrt Go
-infrastructure cross-compiles the binary with the target toolchain.
+The service binary is architecture specific. The LuCI companion is architecture independent.
 
 - no `CGO` (SQLite is `modernc.org/sqlite`, pure Go), so no target C library
   beyond libc itself;
@@ -440,28 +447,24 @@ schedule. If you want to reduce writes further:
 | 401/403 from a vendor adapter | the adapter stopped after one rejected attempt. Lanory does not retry with another password |
 | no Lanory entry under Services | the ACL group is missing: `ls /usr/share/rpcd/acl.d/luci-app-lanory.json`; then clear `/tmp/luci-indexcache*` and reload uhttpd |
 | LuCI logs "no Lua runtime installed" | `apk info -e luci-lua-runtime`; the controller needs it and the package declares it |
-| LuCI page renders but the API calls fail | `apk info -e curl`; the controller and both templates shell out to `curl` on 127.0.0.1 |
+| LuCI settings return HTTP 500 mentioning luci.cbi | Check that luci-compat is installed and matches the installed LuCI runtime. |
+| LuCI renders but cannot connect | Confirm the service is running, the port is accessible from the browser, and the account has write access to luci-app-lanory. |
 
-## Unverified claims
+## Reproducing the LuCI session check
 
-To be explicit: this README describes the intended behaviour. The following
-statements are design intent, not observed results in this repository's
-environment:
+Use a trusted local Docker image imported from an OpenWrt 24.10.4 x86_64
+root filesystem with LuCI and the bootstrap theme. Prepare a separate
+directory containing only verified matching dependency IPKs for ip-full,
+ip-bridge, curl, luci-lua-runtime, luci-compat and their dependencies that
+are missing from the image. The script runs package hooks in a disposable
+networkless container. It does not mount host directories or contact a router.
 
-- that the package **installs** on OpenWrt 25.12 / iStoreOS 25.12.5. The archives
-  are structurally verified against the documented formats and contain the right
-  files with the right modes, but no package manager has ever consumed them here,
-  because there is no OpenWrt device in this environment. This is the single most
-  important thing to check first on your hardware;
-- that the SDK buildroot compiles the Go module (`route B`);
-- that procd restarts the binary correctly after a crash;
-- that the LuCI page renders on those LuCI versions;
-- that the `luci-app-lanory` entry appears in the menu on your target. The
-  ACL group, the menu node and the dependency set are all in the package and
-  checked by `make package-check`, but no LuCI has rendered them here;
-- that the dependency set is sufficient on a minimal image (`CONFIG_ALL=n`);
-- that `luci.mk` resolves at the assumed path in your SDK tree; the Makefile
-  notes the alternative `$(TOPDIR)/feeds/luci/luci.mk`.
+```sh
+make packages-all
+sh scripts/ci/luci-openwrt.sh /path/to/ipks lanory-test-root:24.10.4
+```
 
-Verify each of them on your target before shipping. `make apk-check` is the
-boundary: it proves the packaging is internally consistent, not that it builds.
+The check uses a synthetic system.board response and disposable credentials
+with the real opkg, rpcd, ubusd, uhttpd and LuCI. Full SDK compilation, boot
+under procd, crash recovery and the installed theme on a specific router
+still require independent verification.

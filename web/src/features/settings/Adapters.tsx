@@ -5,6 +5,7 @@ import { Button, Card, CardBody, CardHeader, Checkbox, Input, Label, SectionHead
 import { t } from '@/i18n'
 import { ApiError, readToken, request } from '@/lib/api'
 import { useUIStore } from '@/stores/ui'
+import { OmadaFields } from './OmadaFields'
 
 interface Client {
   mac: string
@@ -112,8 +113,11 @@ function AdapterPanel() {
     try {
       if (form) {
         const data = Object.fromEntries(new FormData(form))
-        const secret = form.querySelector<HTMLInputElement>('input[type="password"]')
-        if (secret) secret.value = ''
+        form.querySelectorAll<HTMLInputElement>('input[type="password"]').forEach((secret) => { secret.value = '' })
+        if (vendor === 'snmpv3' && !validSnmpFields(data)) {
+          setError('adapters.snmpv3Lengths')
+          return
+        }
         if (offline && new TextEncoder().encode(String(data.snapshot)).length > limit) {
           setError('adapters.invalid')
           return
@@ -186,7 +190,7 @@ function AdapterPanel() {
                     e.target.value = ''
                   }} />
               </>
-            ) : (
+            ) : vendor === 'omada' ? <OmadaFields /> : vendor === 'snmpv3' ? <Snmpv3Fields /> : (
               <>
                 <p className="text-xs text-muted">{supportsExport
                   ? t('adapters.exportHelp', { file: exportFile })
@@ -221,13 +225,50 @@ function AdapterPanel() {
   )
 }
 
+function validSnmpFields(data: Record<string, FormDataEntryValue>) {
+  const encoder = new TextEncoder()
+  function valid(value: FormDataEntryValue, min: number, max: number) {
+    if (typeof value !== 'string' || !value.trim()) return false
+    const length = encoder.encode(value).length
+    return length >= min && length <= max
+  }
+  return valid(data.username, 1, 32) && valid(data.secret, 8, 128) && valid(data.privacy_secret, 8, 128)
+}
+
+function Snmpv3Fields() {
+  return (
+    <>
+      <p className="text-xs text-muted">{t('adapters.snmpv3Help')}</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div>
+          <Label htmlFor="adapter-ip">{t('adapters.address')}</Label>
+          <Input id="adapter-ip" name="address" required maxLength={45} />
+        </div>
+        <div>
+          <Label htmlFor="adapter-user">{t('adapters.user')}</Label>
+          <Input id="adapter-user" name="username" required maxLength={32} />
+        </div>
+        <div>
+          <Label htmlFor="adapter-secret">{t('adapters.authPassphrase')}</Label>
+          <Input id="adapter-secret" type="password" name="secret" required maxLength={128} autoComplete="off" />
+        </div>
+        <div>
+          <Label htmlFor="adapter-privacy">{t('adapters.privacyPassphrase')}</Label>
+          <Input id="adapter-privacy" type="password" name="privacy_secret" required maxLength={128} autoComplete="off" />
+        </div>
+      </div>
+    </>
+  )
+}
+
 function AdapterResult({ report, busy, clear }: { report: Report; busy: boolean; clear: () => void }) {
   const selectDevice = useUIStore((s) => s.selectDevice)
   const matched = report.clients.filter((row) => row.device_id).length
   return (
     <div className="space-y-2 border-t border-border pt-3 text-xs">
       <div className="flex items-center justify-between gap-2">
-        <p role="status" className="font-medium">{t('adapters.outcome.' + report.outcome)}</p>
+        <p role="status" className="font-medium">{t(report.vendor === 'snmpv3' && report.outcome === 'unreachable'
+          ? 'adapters.snmpv3Unreachable' : 'adapters.outcome.' + report.outcome)}</p>
         <Button size="sm" variant="ghost" disabled={busy} onClick={clear}>{t('adapters.clear')}</Button>
       </div>
       <p className="break-words text-muted">

@@ -98,11 +98,14 @@ func (a *App) handleAdapters(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) readAdapter(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Vendor   string `json:"vendor"`
-		Address  string `json:"address"`
-		Username string `json:"username"`
-		Secret   string `json:"secret"`
-		Snapshot string `json:"snapshot"`
+		Vendor        string `json:"vendor"`
+		Address       string `json:"address"`
+		Username      string `json:"username"`
+		Secret        string `json:"secret"`
+		PrivacySecret string `json:"privacy_secret"`
+		ControllerID  string `json:"controller_id"`
+		SiteID        string `json:"site_id"`
+		Snapshot      string `json:"snapshot"`
 	}
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
@@ -125,6 +128,11 @@ func (a *App) readAdapter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := adapters.Config{Vendor: input.Vendor, ID: input.Vendor}
+	if (input.Vendor != "snmpv3" && input.PrivacySecret != "") ||
+		(input.Vendor != "omada" && (input.ControllerID != "" || input.SiteID != "")) {
+		badRequest(w, "invalid adapter fields")
+		return
+	}
 	if adapters.SupportsExport(input.Vendor) && input.Address == "" {
 		if input.Username != "" || input.Secret != "" || strings.TrimSpace(input.Snapshot) == "" {
 			badRequest(w, "only a client export is accepted")
@@ -138,19 +146,36 @@ func (a *App) readAdapter(w http.ResponseWriter, r *http.Request) {
 			badRequest(w, "an authorized private IP address is required")
 			return
 		}
-		if input.Snapshot != "" || len(input.Username) > 128 || len(input.Secret) > 4096 || strings.TrimSpace(input.Secret) == "" ||
-			strings.ContainsAny(input.Secret, "\x00\r\n") || strings.ContainsAny(input.Username, ":\x00\r\n") ||
-			(input.Vendor == "generic" && strings.TrimSpace(input.Username) == "") || (input.Vendor != "generic" && input.Username != "") {
-			badRequest(w, "invalid adapter credentials")
+		if input.Snapshot != "" {
+			badRequest(w, "unexpected adapter export")
 			return
-		}
-		kind := adapters.CredentialToken
-		if input.Vendor == "generic" {
-			kind = adapters.CredentialBasic
 		}
 		cfg.Address = addr.String()
 		cfg.Port = 443
-		cfg.Credential = adapters.NewCredential(kind, input.Username, input.Secret)
+		if input.Vendor == "omada" {
+			if !adapters.ValidOmadaIDs(input.ControllerID, input.SiteID) {
+				badRequest(w, "invalid controller or site ID")
+				return
+			}
+			cfg.ControllerID, cfg.SiteID = input.ControllerID, input.SiteID
+		}
+		switch input.Vendor {
+		case "snmpv3":
+			cfg.Port = 161
+			cfg.Credential = adapters.NewUSMCredential(input.Username, input.Secret, input.PrivacySecret)
+		case "generic":
+			if len(input.Username) <= 128 && strings.TrimSpace(input.Username) != "" && !strings.ContainsAny(input.Username, ":\x00\r\n") {
+				cfg.Credential = adapters.NewCredential(adapters.CredentialBasic, input.Username, input.Secret)
+			}
+		default:
+			if input.Username == "" {
+				cfg.Credential = adapters.NewCredential(adapters.CredentialToken, "", input.Secret)
+			}
+		}
+		if !cfg.Credential.Configured() || len(input.Secret) > 4096 || strings.ContainsAny(input.Secret, "\x00\r\n") {
+			badRequest(w, "invalid adapter credentials")
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), adapters.DefaultTimeout)
 	defer cancel()

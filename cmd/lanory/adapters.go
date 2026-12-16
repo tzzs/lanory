@@ -68,7 +68,8 @@ func (p *adapterReader) Read(ctx context.Context, cfg adapters.Config) (api.Adap
 	}
 	s := a.Status()
 	report := api.AdapterReport{
-		Vendor: cfg.Vendor, Address: cfg.Address, CheckedAt: s.CheckedAt, Requests: s.Requests,
+		Truncated: s.Truncated,
+		Vendor:    cfg.Vendor, Address: cfg.Address, CheckedAt: s.CheckedAt, Requests: s.Requests,
 		Capabilities: s.Capabilities(), Clients: []api.AdapterClient{}, Model: s.Model, Firmware: s.Firmware,
 	}
 	if s.Detected.Has(adapters.CapOperatingMode) {

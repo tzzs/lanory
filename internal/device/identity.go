@@ -55,6 +55,10 @@ type Ingest struct {
 	MAC string
 	// Hostname is the reported hostname, if any.
 	Hostname string
+	// HostnameSource and TypeSource preserve attribution when a name or
+	// inferred product type comes from a different source than the address.
+	HostnameSource model.DiscoverySource
+	TypeSource     model.DiscoverySource
 	// Vendor is the manufacturer from an OUI lookup, if known.
 	Vendor string
 	// Addresses are IP addresses observed for the device.
@@ -97,6 +101,12 @@ func (e *Engine) Resolve(ing Ingest) (*model.Device, bool, error) {
 		}
 	}
 
+	if ing.HostnameSource == "" {
+		ing.HostnameSource = ing.Source
+	}
+	if ing.TypeSource == "" {
+		ing.TypeSource = ing.Source
+	}
 	dev, err := e.match(ing)
 	if err != nil {
 		return nil, false, err
@@ -148,7 +158,7 @@ func (e *Engine) Resolve(ing Ingest) (*model.Device, bool, error) {
 		dev.TypeSource != model.SourceManual &&
 		dev.Type == model.DeviceTypeUnknown && !dev.IsLocked {
 		dev.Type = ing.TypeHint
-		dev.TypeSource = ing.Source
+		dev.TypeSource = ing.TypeSource
 		changed = true
 	}
 	if ing.ObservedAt.After(dev.LastSeen) {
@@ -211,7 +221,7 @@ func (e *Engine) Resolve(ing Ingest) (*model.Device, bool, error) {
 			DeviceID:   dev.ID,
 			Type:       model.IdentityHostname,
 			Value:      ing.Hostname,
-			Source:     ing.Source,
+			Source:     ing.HostnameSource,
 			Confidence: 0.4,
 			LastSeen:   ing.ObservedAt,
 		}); err != nil {
@@ -246,6 +256,11 @@ func (e *Engine) Resolve(ing Ingest) (*model.Device, bool, error) {
 		return nil, created, err
 	}
 
+	if ing.Hostname != "" && ing.HostnameSource != ing.Source {
+		if err := e.store.AddDeviceSource(dev.ID, ing.HostnameSource); err != nil {
+			return nil, created, err
+		}
+	}
 	e.refreshPrimaryAddresses(dev)
 
 	if created && e.bus != nil {
@@ -402,7 +417,7 @@ func (e *Engine) newDevice(ing Ingest) *model.Device {
 	}
 	if ing.TypeHint != "" && model.IsValidDeviceType(ing.TypeHint) {
 		dev.Type = ing.TypeHint
-		dev.TypeSource = ing.Source
+		dev.TypeSource = ing.TypeSource
 	}
 	return dev
 }

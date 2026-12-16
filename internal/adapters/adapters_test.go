@@ -260,3 +260,20 @@ func TestResultSource(t *testing.T) {
 func sprint(format string, args ...any) string {
 	return fmt.Sprintf(format, args...)
 }
+
+func TestUSMCredentialRedaction(t *testing.T) {
+	c := NewUSMCredential("reader", "test-only-auth", "test-only-privacy")
+	if !c.Configured() || c.Kind() != CredentialUSM {
+		t.Fatal("USM credential missing")
+	}
+	b, err := json.Marshal(Config{Credential: c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered := fmt.Sprintf("%v %+v %#v %s", c, c, c, b)
+	for _, secret := range []string{"test-only-auth", "test-only-privacy"} {
+		if strings.Contains(rendered, secret) || !c.Reflected("echo: "+secret) {
+			t.Fatal("USM passphrase not protected")
+		}
+	}
+}

@@ -9,13 +9,14 @@ import (
 )
 
 // allowedDirectDependencies is the dependency budget from docs/development.md:
-// the standard library plus exactly these three modules. Adding another one is
+// the standard library plus these modules. Adding another one is
 // a deliberate change that must edit this list, which makes the cost visible in
 // review instead of in a sentence nobody reads.
 var allowedDirectDependencies = map[string]bool{
-	"modernc.org/sqlite": true,
-	"gopkg.in/yaml.v3":   true,
-	"golang.org/x/net":   true,
+	"github.com/gosnmp/gosnmp": true, // SNMPv3 USM and BER for authenticated, encrypted bridge reads.
+	"modernc.org/sqlite":       true,
+	"gopkg.in/yaml.v3":         true,
+	"golang.org/x/net":         true,
 }
 
 // TestDirectDependencies enforces "no new dependency without a reason".
