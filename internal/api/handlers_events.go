@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lanory/lanory/internal/config"
 	"github.com/lanory/lanory/internal/database"
 	"github.com/lanory/lanory/internal/model"
 )
@@ -294,6 +295,7 @@ func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 // read a statistic leaves the key out, which the UI renders as a dash rather
 // than a wrong number.
 func (a *App) addRuntimeSettings(settings map[string]string) {
+	settings["auth.enabled"] = boolString(a.AuthEnabled())
 	if stats, err := a.store.DB().Stats(); err == nil && stats != nil {
 		settings["database.schema_version"] = strconv.Itoa(stats.SchemaVersion)
 		settings["database.size_bytes"] = strconv.FormatInt(stats.SizeBytes, 10)
@@ -319,13 +321,10 @@ func (a *App) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "request body must contain at least one setting")
 		return
 	}
+	var candidate config.Config
 	for k, v := range body {
-		if !isKnownSetting(k) {
-			badRequestField(w, k, "unknown setting key")
-			return
-		}
-		if v == nil {
-			badRequestField(w, k, "value must not be null")
+		if err := candidate.ApplySetting(k, settingValue(v)); err != nil {
+			badRequestField(w, k, err.Error())
 			return
 		}
 	}

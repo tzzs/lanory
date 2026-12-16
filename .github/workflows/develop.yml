@@ -1,0 +1,60 @@
+name: Develop an approved issue
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Reviewed open issue number with acceptance criteria
+        required: true
+        type: string
+      assign:
+        description: Assign to Copilot and start a draft PR (uses Copilot quota)
+        type: boolean
+        default: false
+
+permissions:
+  issues: read
+
+concurrency:
+  group: develop-${{ inputs.issue }}
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require an open issue with a description and no existing agent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+        run: |
+          [[ "$ISSUE" =~ ^[1-9][0-9]*$ ]] || exit 1
+          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" | jq -e '
+            .state == "open" and (has("pull_request") | not)
+            and ((.body // "") | test("\\S"))
+            and all(.assignees[]; .login != "copilot-swe-agent[bot]" and .login != "Copilot")
+          '
+  assign:
+    if: inputs.assign
+    needs: inspect
+    environment: development-agent
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      # No checkout, issue text, or third-party action runs with the user token.
+      - name: Delegate to the repository coding agent
+        env:
+          GH_TOKEN: ${{ secrets.COPILOT_ASSIGN_TOKEN }}
+          ISSUE: ${{ inputs.issue }}
+        run: |
+          : "${GH_TOKEN:?Configure COPILOT_ASSIGN_TOKEN in the development-agent environment}"
+          jq -n --arg repo "$GITHUB_REPOSITORY" '{
+            assignees: ["copilot-swe-agent[bot]"],
+            agent_assignment: {
+              target_repo: $repo,
+              base_branch: "main",
+              custom_instructions: "Follow docs/development.md, include regression tests and report any unverified acceptance criteria. Do not publish a release or change VERSION."
+            }
+          }' | gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$ISSUE/assignees" --input - |
+            jq -e 'any(.assignees[]; .login == "copilot-swe-agent[bot]" or .login == "Copilot")'

@@ -74,8 +74,10 @@ func newSchedulers(
 		identity,
 		monitoringEngineConfig(cfg),
 	)
-	if err := monEngine.Start(ctx); err != nil {
-		logger.Warn("monitoring engine failed to start", "error", err)
+	if !cfg.Demo.Enabled {
+		if err := monEngine.Start(ctx); err != nil {
+			logger.Warn("monitoring engine failed to start", "error", err)
+		}
 	}
 
 	// Background discovery schedule. Demo mode never scans the host.
@@ -91,7 +93,11 @@ func newSchedulers(
 	// Expose the engines to the API through its narrow provider interfaces.
 	app.SetTopology(topologyProvider{svc: topoService})
 	app.SetDiscovery(discoveryProvider{svc: discoverySvc})
-	app.SetMonitoring(monitoringProvider{engine: monEngine})
+	// Even a status read samples host links on the live provider.
+	// Demo uses the API's store-only provider for all monitoring data.
+	if !cfg.Demo.Enabled {
+		app.SetMonitoring(monitoringProvider{engine: monEngine})
+	}
 	if demoProvider != nil {
 		app.SetDemo(demoProvider)
 	}

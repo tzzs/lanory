@@ -63,6 +63,7 @@ function TopologyCanvas() {
   const saveLayout = useSaveLayout()
   const monitoring = useMonitoring()
   const startScan = useStartScan()
+  const demoMode = useUIStore((s) => s.demoMode)
   const colorMode = useResolvedColorMode()
   const selectDevice = useUIStore((s) => s.selectDevice)
   const selectEdge = useUIStore((s) => s.selectEdge)
@@ -246,7 +247,7 @@ function TopologyCanvas() {
             action={
               <Button
                 variant="primary"
-                disabled={startScan.isPending}
+                disabled={demoMode || startScan.isPending}
                 onClick={() => startScan.mutate({})}
               >
                 <RefreshCw size={14} aria-hidden="true" />

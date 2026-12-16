@@ -6,11 +6,11 @@ formats documented in apk-tools (doc/apk-v2.5.scd) and the opkg .ipk layout. It
 is what `make package-check` runs, and it is a CI step.
 
 Checked:
-  .ipk  starts with the debian-binary marker, has exactly two concatenated gzip
-        streams (control, data), the control file has every required field,
+  .ipk  contains debian-binary, control.tar.gz and data.tar.gz in a gzip tar,
+        the control file has every required field,
         conffiles lists the files that must survive an upgrade, and the install
         scripts are present and executable.
-  .apk  is a single gzip stream containing .PKGINFO first, with pkgname/pkgver/
+  .apk  contains control and data gzip members with .PKGINFO first, with pkgname/pkgver/
         arch/depend/size, plus the install scripts and the file tree.
   both  the binary inside the package is byte-identical to the release binary,
         file modes are right (config files are not world readable, executables
@@ -19,6 +19,7 @@ Checked:
 
 from __future__ import annotations
 
+import argparse
 import glob
 import gzip
 import hashlib
@@ -28,6 +29,8 @@ import os
 import sys
 import tarfile
 import zlib
+
+from mkpackage import package_versions
 
 FAIL = 0
 
@@ -69,34 +72,33 @@ REQUIRED_PATHS = [
 ]
 
 
-def gunzip_members(data: bytes) -> list[bytes]:
-    """Split concatenated gzip streams (the .ipk layout)."""
-    out = []
-    rest = data
-    while rest:
-        d = zlib.decompressobj(16 + zlib.MAX_WBITS)
-        out.append(d.decompress(rest))
-        rest = d.unused_data
-    return out
+def read_apk(path: str) -> tarfile.TarFile:
+    """Verify the data member against the control digest before inspecting files."""
+    with open(path, "rb") as package:
+        raw = package.read()
+    decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    control = decoder.decompress(raw)
+    data = decoder.unused_data
+    if not decoder.eof or not data:
+        raise ValueError(f"{path}: expected control and data gzip members")
+    archive = tarfile.open(fileobj=io.BytesIO(control + gzip.decompress(data)))
+    info = archive.extractfile(".PKGINFO").read().decode().splitlines()
+    if f"datahash = {hashlib.sha256(data).hexdigest()}" not in info:
+        fail(f"{path}: datahash mismatch")
+    return archive
 
 
 def check_ipk(path: str, binary_path: str | None) -> None:
     name = os.path.basename(path)
-    data = open(path, "rb").read()
-
-    if not data.startswith(b"2.0\n"):
-        fail(f"{name}: does not start with the debian-binary marker")
-        return
-    ok(f"{name}: debian-binary marker present")
-
-    members = gunzip_members(data[4:])
-    if len(members) != 2:
-        fail(f"{name}: expected 2 gzip streams (control, data), found {len(members)}")
-        return
-    ok(f"{name}: two gzip streams (control, data)")
-
-    control = tarfile.open(fileobj=io.BytesIO(members[0]))
-    data_tar = tarfile.open(fileobj=io.BytesIO(members[1]))
+    with tarfile.open(path, "r:gz") as package:
+        if sorted(package.getnames()) != ["./control.tar.gz", "./data.tar.gz", "./debian-binary"]:
+            fail(f"{name}: unexpected outer archive members")
+            return
+        if package.extractfile("./debian-binary").read() != b"2.0\n":
+            fail(f"{name}: incorrect debian-binary marker")
+            return
+        control = tarfile.open(fileobj=io.BytesIO(package.extractfile("./control.tar.gz").read()), mode="r:gz")
+        data_tar = tarfile.open(fileobj=io.BytesIO(package.extractfile("./data.tar.gz").read()), mode="r:gz")
 
     ctl = control.extractfile("control").read().decode()
     fields = {}
@@ -112,6 +114,9 @@ def check_ipk(path: str, binary_path: str | None) -> None:
 
     if fields.get("Package") != "lanory":
         fail(f"{name}: Package is {fields.get('Package')!r}, want 'lanory'")
+
+    if name != f"lanory_{fields.get('Version')}_{fields.get('Architecture')}.ipk":
+        fail(f"{name}: version or architecture disagrees with control")
 
     # conffiles must list the config files, or user edits vanish on upgrade.
     if "conffiles" not in control.getnames():
@@ -153,10 +158,7 @@ def check_luci_apk(path: str) -> None:
     enforces, plus the presence of the LuCI sources the menu entry needs.
     """
     name = os.path.basename(path)
-    raw = gzip.open(path, "rb").read()
-    ok(f"{name}: single gzip stream")
-
-    tar = tarfile.open(fileobj=io.BytesIO(raw))
+    tar = read_apk(path)
     names = tar.getnames()
 
     if not names or names[0] != ".PKGINFO":
@@ -171,6 +173,8 @@ def check_luci_apk(path: str) -> None:
             k, v = line.split(" = ", 1)
             fields.setdefault(k.strip(), []).append(v.strip())
 
+    if name != f"luci-app-lanory-{fields.get('pkgver', [''])[0]}.apk":
+        fail(f"{name}: version disagrees with .PKGINFO")
     for required in ["pkgname", "pkgver", "arch", "size"]:
         if required not in fields:
             fail(f"{name}: .PKGINFO is missing {required}")
@@ -272,17 +276,10 @@ def check_luci_apk(path: str) -> None:
 
 def check_apk(path: str, binary_path: str | None) -> None:
     name = os.path.basename(path)
-    if "luci-app-lanory" in name:
+    if name.startswith("luci-app-lanory-"):
         check_luci_apk(path)
         return
-    try:
-        raw = gzip.open(path, "rb").read()
-    except OSError as exc:
-        fail(f"{name}: not a gzip stream: {exc}")
-        return
-    ok(f"{name}: single gzip stream")
-
-    tar = tarfile.open(fileobj=io.BytesIO(raw))
+    tar = read_apk(path)
     names = tar.getnames()
 
     if not names or names[0] != ".PKGINFO":
@@ -301,6 +298,9 @@ def check_apk(path: str, binary_path: str | None) -> None:
         fail(f"{name}: .PKGINFO is missing {missing}")
     else:
         ok(f"{name}: .PKGINFO has all required fields")
+
+    if fields.get("pkgname") != ["lanory"] or name != f"{fields.get('arch', [''])[0]}-lanory-{fields.get('pkgver', [''])[0]}.apk":
+        fail(f"{name}: name, version or architecture disagrees with .PKGINFO")
 
     if fields.get("depend"):
         ok(f"{name}: declares {len(fields['depend'])} dependencies")
@@ -396,28 +396,44 @@ def check_binary(name: str, tar: tarfile.TarFile, member: str, binary_path: str)
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--release-version", help="require all four service targets and LuCI for this version")
+    version = parser.parse_args().release_version
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     pkg_dir = os.path.join(root, "dist", "packages")
     dist_dir = os.path.join(root, "dist")
 
-    if not os.path.isdir(pkg_dir):
-        print(f"skip  {pkg_dir} does not exist; run `make packages` first")
-        return 0
-
     ipks = sorted(glob.glob(os.path.join(pkg_dir, "*.ipk")))
     apks = sorted(glob.glob(os.path.join(pkg_dir, "*.apk")))
     if not ipks and not apks:
-        print(f"skip  no packages in {pkg_dir}")
-        return 0
+        fail(f"no packages in {pkg_dir}; run make packages first")
+        return 1
+
+    arches = {
+        "x86_64": "amd64", "i386_pentium4": "386",
+        "aarch64_generic": "arm64", "arm_cortex-a7_neon-vfpv4": "armv7",
+    }
+    if version:
+        ipk_version, apk_version = package_versions(version)
+        expected = {f"luci-app-lanory-{apk_version}.apk"}
+        for arch in arches:
+            expected.add(f"lanory_{ipk_version}_{arch}.ipk")
+            expected.add(f"{arch}-lanory-{apk_version}.apk")
+        actual = {os.path.basename(path) for path in ipks + apks}
+        if expected != actual:
+            fail(f"missing packages {expected - actual}, unexpected packages {actual - expected}")
+            return 1
 
     def binary_for(path: str) -> str | None:
-        """Match a package to the release binary it was built from."""
         base = os.path.basename(path)
-        for suffix, goarch in (("x86_64", "amd64"), ("i386", "386"),
-                               ("aarch64", "arm64"), ("arm_cortex-a7", "armv7")):
-            if suffix in base:
+        if base.startswith("luci-app-lanory-"):
+            return None
+        for arch, goarch in arches.items():
+            if base.startswith(f"{arch}-lanory-") or base.endswith(f"_{arch}.ipk"):
                 candidate = os.path.join(dist_dir, f"lanory-linux-{goarch}")
-                return candidate if os.path.exists(candidate) else None
+                if os.path.isfile(candidate):
+                    return candidate
+        fail(f"{base}: missing corresponding release binary")
         return None
 
     if ipks:

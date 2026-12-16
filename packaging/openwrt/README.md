@@ -149,9 +149,9 @@ OpenWrt architecture (`x86_64`, `aarch64_generic`, `arm_cortex-a7_neon-vfpv4`,
 | armv7 | `arm_cortex-a7_neon-vfpv4-lanory-0.1.0.apk` | `lanory_0.1.0_arm_cortex-a7_neon-vfpv4.ipk` |
 | i386 | `i386_pentium4-lanory-0.1.0.apk` | `lanory_0.1.0_i386_pentium4.ipk` |
 
-The `.apk` files use one gzip stream containing `.PKGINFO` plus files and install
-with `apk add --allow-untrusted`. The `.ipk` files use
-`debian-binary` + `control.tar.gz` + `data.tar.gz` and install with `opkg
+The unsigned `.apk` files use control and data gzip members and install
+with `apk add --allow-untrusted`. The `.ipk` files follow [OpenWrt ipkg-build](https://github.com/openwrt/openwrt/blob/main/scripts/ipkg-build)
+with a gzip tar containing `debian-binary`, `control.tar.gz` and `data.tar.gz` and install with `opkg
 install`; keep this as the older OpenWrt/compatibility path. Both are unsigned,
 which OpenWrt accepts for an explicitly installed local file. Sign them with
 your own key if you intend to serve them from a feed.

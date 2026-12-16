@@ -191,8 +191,8 @@ anyone with the device. If that matters to you, put the data directory on an
 encrypted volume, or accept that a device inventory is not a secret worth
 encrypting a router's flash for.
 
-Retention limits exposure over time: `database.retention_days` prunes events,
-probe results and raw evidence (default 30 days). The device list itself is kept
+`database.retention_days` prunes probe results (default 30 days). Event and raw
+evidence deletion methods are not scheduled yet. The device list itself is kept
 indefinitely, because deleting a device the user renamed would be worse.
 
 ## Filesystem and process hardening
@@ -230,8 +230,8 @@ to mislead a user. The rule is simple and enforced:
 **Every row Demo Mode writes carries `model.SourceDemo`**, and
 `/api/v1/health` plus `/api/v1/overview` report `demo_mode: true`. The UI must
 show a banner and badge devices when that flag is set. The CI integration job
-seeds demo-tagged rows into a database, starts the binary with Demo Mode disabled,
-and checks that device and edge rows retain their demo source tags
+starts the binary twice with `--demo` and once without it on the same database,
+checking both flags and the device, edge and event markers
 (`scripts/ci/assert_demo_mode.py`).
 
 Demo data also never contains an address from a real network: it is derived from

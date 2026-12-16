@@ -749,25 +749,6 @@ func settingsFromConfig(cfg *config.Config) map[string]string {
 	}
 }
 
-// knownSettings is the allow-list of writable setting keys.
-var knownSettings = map[string]bool{
-	"discovery.enabled":               true,
-	"discovery.interval":              true,
-	"discovery.auto_detect_subnets":   true,
-	"discovery.rate_limit":            true,
-	"monitoring.enabled":              true,
-	"monitoring.interval":             true,
-	"monitoring.timeout":              true,
-	"monitoring.failure_threshold":    true,
-	"monitoring.recover_confirm":      true,
-	"topology.auto_layout":            true,
-	"topology.preserve_manual_layout": true,
-	"auth.allow_lan":                  true,
-	"logging.level":                   true,
-	"database.retention_days":         true,
-	"demo.enabled":                    true,
-}
-
 // boolString renders a boolean as the string stored in settings.
 func boolString(b bool) string {
 	if b {

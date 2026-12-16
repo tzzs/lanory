@@ -1282,3 +1282,28 @@ func TestEmbedFramePolicyUnderBasePath(t *testing.T) {
 		})
 	}
 }
+
+func TestDemoRejectsLiveOperations(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Demo.Enabled = true
+	app := newTestAppWithConfig(t, cfg)
+	for _, path := range []string{"/api/v1/discovery/scan", "/api/v1/monitoring/probes/sample/run"} {
+		assertError(t, do(t, app, http.MethodPost, path, "{}"), http.StatusForbidden)
+	}
+}
+
+func TestInvalidSettingsAreRejectedBeforeWriting(t *testing.T) {
+	app := newTestApp(t)
+	for _, body := range []string{
+		`{"discovery.enabled":false,"monitoring.interval":"0s"}`,
+		`{"monitoring.failure_threshold":-1}`,
+		`{"database.retention_days":"oops"}`,
+		`{"monitoring.enabled":"invalid"}`,
+	} {
+		assertError(t, do(t, app, http.MethodPatch, "/api/v1/settings", body), http.StatusBadRequest)
+	}
+	settings, err := app.settings.All()
+	if err != nil || settings["discovery.enabled"] != "true" {
+		t.Fatalf("invalid patch changed earlier keys: %v, %v", settings, err)
+	}
+}

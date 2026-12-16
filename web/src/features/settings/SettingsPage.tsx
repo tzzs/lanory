@@ -7,8 +7,6 @@ import { setTheme, type ThemeMode } from '@/lib/theme'
 import { Card, CardHeader, CardBody, Button, Input, Label, Checkbox, Badge, Skeleton, FieldRow, ErrorState, PageHeader, SectionHeader } from '@/components/ui'
 import { formatBytes, formatRelativeTime } from '@/lib/devices'
 
-const READ_ONLY_SETTINGS = new Set(['database.schema_version', 'database.size_bytes', 'devices.total'])
-
 const THEME_OPTIONS: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
   { value: 'light', label: 'settings.theme_light', icon: Sun },
   { value: 'dark', label: 'settings.theme_dark', icon: Moon },
@@ -32,7 +30,8 @@ export function SettingsPage() {
     if (settings.data?.settings) setValues(settings.data.settings)
   }, [settings.data])
 
-  const dirty = Object.keys(values).some((key) => values[key] !== settings.data?.settings?.[key])
+  const changes = Object.entries(values).filter(([key, value]) => value !== settings.data?.settings?.[key])
+  const dirty = changes.length > 0
 
   function set(key: string, value: string) {
     setValues((current) => ({ ...current, [key]: value }))
@@ -218,6 +217,7 @@ export function SettingsPage() {
             checked={bool('monitoring.enabled', true)}
             onChange={(e) => setBool('monitoring.enabled', e.target.checked)}
           />
+          <p className="text-xs text-muted">{t('settings.probe_defaults')}</p>
           <div className="grid gap-4 sm:grid-cols-3">
             <div>
               <Label htmlFor="settings-monitoring-interval">{t('settings.monitoring_interval')}</Label>
@@ -243,7 +243,7 @@ export function SettingsPage() {
             </div>
             <div>
               <Label htmlFor="settings-monitoring-timeout">
-                {t('monitoring.probe_timeout' in values ? 'monitoring.probe_timeout' : 'settings.monitoring_interval')}
+                {t('settings.monitoring_timeout')}
               </Label>
               <Input
                 id="settings-monitoring-timeout"
@@ -285,7 +285,7 @@ export function SettingsPage() {
           <Checkbox
             label={t('settings.auth_token')}
             checked={bool('auth.enabled', true)}
-            onChange={(e) => setBool('auth.enabled', e.target.checked)}
+            disabled
           />
           <p className="text-[11px] text-muted">{t('settings.auth_note')}</p>
           <p className="rounded-md border border-border bg-surface-2 px-3 py-2 text-[11px] text-muted">
@@ -325,12 +325,7 @@ export function SettingsPage() {
         <Button
           variant="primary"
           disabled={!dirty || patch.isPending}
-          onClick={() => {
-            const editable = Object.fromEntries(
-              Object.entries(values).filter(([key]) => !READ_ONLY_SETTINGS.has(key)),
-            )
-            patch.mutate(editable)
-          }}
+          onClick={() => patch.mutate(Object.fromEntries(changes))}
         >
           {patch.isPending ? t('app.loading') : t('app.save')}
         </Button>

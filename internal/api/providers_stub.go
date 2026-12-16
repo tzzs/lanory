@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lanory/lanory/internal/config"
 	"github.com/lanory/lanory/internal/database"
 	"github.com/lanory/lanory/internal/model"
 )
@@ -505,8 +506,11 @@ func (s *storeSettings) All() (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	var valid config.Config
 	for _, r := range rows {
-		out[r.Key] = r.Value
+		if valid.ApplySetting(r.Key, r.Value) == nil {
+			out[r.Key] = r.Value
+		}
 	}
 	return out, nil
 }
@@ -517,26 +521,18 @@ func (s *storeSettings) Patch(patch map[string]any) (map[string]string, error) {
 	if len(patch) == 0 {
 		return s.All()
 	}
-	keys := make([]string, 0, len(patch))
-	for k := range patch {
-		keys = append(keys, k)
+	values := make(map[string]string, len(patch))
+	var valid config.Config
+	for k, v := range patch {
+		values[k] = settingValue(v)
+		if err := valid.ApplySetting(k, values[k]); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
 	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		if !isKnownSetting(k) {
-			return nil, fmt.Errorf("%w: unknown setting %q", ErrInvalid, k)
-		}
-		if err := s.store.SetSetting(k, settingValue(patch[k])); err != nil {
-			return nil, err
-		}
+	if err := s.store.SetSettings(values); err != nil {
+		return nil, err
 	}
 	return s.All()
-}
-
-// isKnownSetting reports whether key is a setting Lanory understands.
-func isKnownSetting(key string) bool {
-	_, ok := knownSettings[key]
-	return ok
 }
 
 // settingValue renders a setting value as the string the store keeps.

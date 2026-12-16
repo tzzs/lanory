@@ -46,6 +46,8 @@ Internet
        └── eth3  LAN   NO-CARRIER
 ```
 
+[Development status, acceptance evidence and release procedure (中文)](docs/acceptance.md)
+
 ## Features
 
 | | Feature | State |
@@ -84,7 +86,7 @@ UI actually contains:
 | **Devices** | searchable table with type / state / source / interface filters, detail panel with addresses, identities, edges, probe results and evidence |
 | **Monitoring** | per-probe latency and loss, interface link state, history sparklines |
 | **Events** | filterable timeline (`device.online`, `link.down`, `speed.changed`, …) |
-| **Settings** | collectors on/off, intervals, retention, adapter credentials, Demo Mode toggle |
+| **Settings** | collector status, scheduling, probe history retention, topology defaults and authentication status |
 
 To see all of it in two minutes, run Demo Mode (below). If you want screenshots
 for a project page, take them from a Demo Mode instance — the data there is
@@ -100,11 +102,12 @@ is all the "toolchain" that is required.
 
 ```sh
 # on your workstation: cross-compile and package every architecture
+npm ci --prefix web
 make release     # dist/lanory-linux-{amd64,arm64,armv7,386}
 make packages    # dist/packages/*.ipk + *.apk, no SDK involved
 make package-check
 
-# the generated service APK names are (the version comes from the Makefile):
+# the generated service APK names are (the version comes from VERSION):
 #   x86_64-lanory-<version>.apk
 #   aarch64_generic-lanory-<version>.apk
 #   arm_cortex-a7_neon-vfpv4-lanory-<version>.apk
@@ -147,6 +150,8 @@ Full instructions, dependency list, upgrade and purge semantics:
 ### Generic Linux (systemd)
 
 ```sh
+npm ci --prefix web
+make webapp
 CGO_ENABLED=0 go build -trimpath -o lanory ./cmd/lanory
 sudo install -Dm0755 lanory /usr/bin/lanory
 sudo install -Dm0644 packaging/linux/lanory.service /etc/systemd/system/
@@ -161,10 +166,12 @@ The fastest way to see whether Lanory is useful to you. No router, no root, no
 network access required.
 
 ```sh
+npm ci --prefix web
 make demo
 # or, manually:
-LANORY_DEMO_MODE=true LANORY_DATABASE_PATH=/tmp/lanory-demo.db \
-  go run ./cmd/lanory
+npm run build --prefix web
+LANORY_SERVER_HOST=127.0.0.1 LANORY_DEMO_MODE=true LANORY_DATABASE_PATH=/tmp/lanory-demo.db \
+  go run ./cmd/lanory --web-dir web/dist
 ```
 
 Then open <http://127.0.0.1:8787/>.

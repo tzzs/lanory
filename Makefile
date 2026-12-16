@@ -5,7 +5,7 @@
 
 BINARY      := lanory
 GO          ?= go
-VERSION     ?= 0.1.7
+VERSION     ?= $(shell cat VERSION)
 COMMIT      := $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 LDFLAGS     := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
@@ -16,13 +16,13 @@ PKG_DIR     := packaging/openwrt
 # --config path that does not exist, so only pass it when the file is there.
 LOCAL_CONFIG := $(if $(wildcard config.yaml),--config config.yaml,)
 
-.PHONY: all build test test-race bench lint fmt vet clean web web-dev install uninstall \
+.PHONY: all build test test-race bench coverage resource-test fmt vet clean web webapp stage-web release web-dev install uninstall \
         packages packages-luci packages-all apk-sign apk-keygen apk-sdk apk-check package-check check run dev demo
 
 all: build
 
 ## build: build the Lanory binary (embeds the frontend when present)
-build: web
+build: webapp
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/$(BINARY) ./cmd/lanory
 
 ## test: run the Go test suite
@@ -44,7 +44,7 @@ bench:
 
 ## resource-test: run the scale, memory and retention tests
 resource-test:
-	$(GO) test ./internal/resourcetest/ -v -run 'Test' 2>&1 | grep -Ev '^(=== RUN|=== PAUSE|=== CONT)'px
+	$(GO) test ./internal/resourcetest/ -count=1 -v -run 'Test'
 
 ## vet: run go vet
 vet:
@@ -70,6 +70,11 @@ web:
 ## is kept: it is tracked, and it keeps the embed directive valid on a checkout
 ## where the frontend has never been built.
 webapp: web
+	$(MAKE) stage-web
+
+## stage-web: embed a previously built frontend (also used by CI)
+stage-web:
+	test -s $(WEB_DIR)/dist/index.html
 	find internal/api/webapp -mindepth 1 -maxdepth 1 ! -name README.md -exec rm -rf -- {} +
 	mkdir -p internal/api/webapp
 	cp -r $(WEB_DIR)/dist/. internal/api/webapp/
@@ -80,7 +85,7 @@ web-dev:
 	cd $(WEB_DIR) && npm run dev
 
 ## run: build everything and run the service
-run: web build
+run: build
 	./bin/$(BINARY) $(LOCAL_CONFIG)
 
 ## dev: run backend and frontend concurrently (requires two terminals or a process manager)
@@ -89,8 +94,8 @@ dev:
 	@echo "terminal 2: $(GO) run ./cmd/lanory $(LOCAL_CONFIG) --web-dir $(WEB_DIR)/dist"
 
 ## demo: run the service against the built-in sample network
-demo: web build
-	./bin/$(BINARY) --demo $(LOCAL_CONFIG)
+demo: build
+	demo_dir=$$(mktemp -d) && LANORY_SERVER_HOST=127.0.0.1 ./bin/$(BINARY) --demo --db "$$demo_dir/lanory.db"
 
 ## release: cross-compile the release binaries for the supported targets
 release: webapp
@@ -106,7 +111,7 @@ apk-check:
 
 ## package-check: verify the built .ipk/.apk archives are structurally valid
 package-check:
-	python3 $(PKG_DIR)/verify-packages.py
+	python3 -B $(PKG_DIR)/verify-packages.py
 
 ## packages: build installable .ipk and .apk packages from the release binaries
 ## (no OpenWrt SDK needed: the binary is already static, the rest is text)

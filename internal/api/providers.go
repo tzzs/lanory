@@ -87,10 +87,8 @@ type DemoProvider interface {
 // SettingsProvider reads and writes effective settings, layering the database
 // overrides on top of the configuration file.
 //
-// No engine implements this yet: internal/config does not read app_settings,
-// so the defaults-plus-overrides layering lives in storeSettings in
-// providers_stub.go, in production as well as in tests. internal/config should
-// own effective settings once it learns about app_settings overrides.
+// The store provider validates changes with config.ApplySetting. The command
+// applies the same saved overrides before wiring the engines on restart.
 type SettingsProvider interface {
 	// All returns the effective settings as a flat key/value map.
 	All() (map[string]string, error)

@@ -7,7 +7,7 @@ systemd and the package manager is not apt.
 
 **Status:** the unit file is complete and has been reviewed, but it was **not
 installed or started** in the environment that produced it (that host is macOS).
-`systemd-analyze verify` was not run. Verify it on the target before shipping.
+CI checks the unit with `systemd-analyze verify`. Test startup on the target before shipping.
 
 ## Install
 

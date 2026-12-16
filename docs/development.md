@@ -34,14 +34,14 @@ static binary builds for every router architecture.
 ## First run
 
 ```sh
-git clone https://github.com/lanory/lanory.git
+git clone https://github.com/tzzs/lanory.git
 cd lanory
 
 # 1. Backend only, with the built-in placeholder page (no Node needed).
 go run ./cmd/lanory --config packaging/linux/config.yaml
 
 # 2. Or: the real UI.
-cd web && npm ci && npm run build && cd ..
+npm ci --prefix web && make webapp
 go run ./cmd/lanory
 
 # 3. Or: the whole UI with simulated data, on any OS, without a router.
@@ -62,8 +62,9 @@ make web-dev
 go run ./cmd/lanory
 ```
 
-`app_settings` (written by the Settings page) overrides the config file, so a
-setting changed in the UI survives a restart even if the YAML says otherwise. To
+Validated Web UI overrides in `app_settings` take effect on service restart.
+Existing probe targets keep their own parameters. Authentication and Demo Mode
+are controlled at startup. See [acceptance and release checks](acceptance.md). To
 reset, delete the row:
 
 ```sh
@@ -76,7 +77,8 @@ sqlite3 /tmp/lanory.db "DELETE FROM app_settings WHERE key LIKE 'discovery.%';"
 make test                 # go test ./...
 make test-race            # race detector (slower, catches real bugs)
 make check                # go fmt + go vet + go test + apk-check
-cd web && npm test        # vitest
+npm run lint --prefix web # ESLint
+npm test --prefix web     # vitest
 cd web && npm run typecheck
 ```
 

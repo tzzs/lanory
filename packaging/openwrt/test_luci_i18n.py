@@ -16,6 +16,12 @@ SPEC.loader.exec_module(mkpackage)
 
 
 class LuCITranslationTests(unittest.TestCase):
+    def test_prerelease_package_versions(self) -> None:
+        for stage in ("alpha", "beta", "rc"):
+            self.assertEqual(mkpackage.package_versions(f"1.2.3-{stage}.2"),
+                             (f"1.2.3~{stage}.2", f"1.2.3_{stage}2"))
+        self.assertEqual(mkpackage.package_versions("1.2.3"), ("1.2.3", "1.2.3"))
+
     def test_po_translation_compiles_to_luci_lmo_catalog(self) -> None:
         source = '''msgid "Lanory Network Topology"\nmsgstr "Lanory 网络拓扑"\n'''
 

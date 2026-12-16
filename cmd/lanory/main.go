@@ -293,6 +293,35 @@ func serve(parent context.Context, cfg *config.Config, opts options, logger *slo
 		logger.Info("database ready", "path", db.Path(), "schema_version", v)
 	}
 
+	settings, err := store.ListSettings()
+	if err != nil {
+		return fmt.Errorf("load saved settings: %w", err)
+	}
+	for _, row := range settings {
+		if err := cfg.ApplySetting(row.Key, row.Value); err != nil && strings.Contains(row.Key, ".") {
+			logger.Warn("ignoring invalid saved setting", "key", row.Key)
+		}
+	}
+
+	// A database containing samples must never start live schedulers or
+	// present the sample network as real, even if --demo was omitted.
+	seedDemo := cfg.Demo.Enabled
+	if demo.IsDemo(store) {
+		cfg.Demo.Enabled = true
+	} else if seedDemo {
+		counts, err := store.DeviceCounts()
+		if err != nil {
+			return fmt.Errorf("check demo database: %w", err)
+		}
+		if counts.Total > 0 {
+			return errors.New("demo mode needs a separate database; use --db with a new file or a demo database")
+		}
+	}
+	if cfg.Demo.Enabled {
+		cfg.Discovery.Enabled = false
+		cfg.Monitoring.Enabled = false
+	}
+
 	bus := events.New(512)
 	api.Version = version
 
@@ -322,9 +351,9 @@ func serve(parent context.Context, cfg *config.Config, opts options, logger *slo
 	// both in the database (SourceDemo) and in the UI (demo banner).
 	demoProvider := demo.NewProvider(store, cfg.Demo.Enabled, cfg.Demo.Seed)
 	app.SetDemo(demoProvider)
-	if cfg.Demo.Enabled {
-		if err := demoProvider.Seed(context.Background(), cfg.Demo.Seed); err != nil {
-			logger.Warn("could not seed demo dataset", "error", err)
+	if seedDemo {
+		if err := demoProvider.Seed(parent, cfg.Demo.Seed); err != nil {
+			return fmt.Errorf("seed demo dataset: %w", err)
 		}
 	}
 

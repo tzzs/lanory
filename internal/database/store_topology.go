@@ -737,10 +737,25 @@ func (s *Store) GetSetting(key string) (string, error) {
 
 // SetSetting stores a setting value.
 func (s *Store) SetSetting(key, value string) error {
-	_, err := s.db.Exec(`INSERT INTO app_settings (key, value, updated_at) VALUES (?,?,?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		key, value, s.now())
-	return err
+	return s.SetSettings(map[string]string{key: value})
+}
+
+// SetSettings commits a settings patch atomically.
+func (s *Store) SetSettings(values map[string]string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := s.now()
+	for key, value := range values {
+		if _, err := tx.Exec(`INSERT INTO app_settings (key, value, updated_at) VALUES (?,?,?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+			key, value, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ListSettings returns all settings.

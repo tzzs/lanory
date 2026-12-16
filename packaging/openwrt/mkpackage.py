@@ -13,9 +13,9 @@ source itself, which is a reproducibility convention rather than a requirement.
 This script therefore produces the same two package formats the buildroot would,
 using only Python's standard library:
 
-  .ipk  opkg format: three concatenated gzip streams
+  .ipk  OpenWrt opkg format: a gzip-compressed tar archive
         (debian-binary, control.tar.gz, data.tar.gz)
-  .apk  apk-tools v2 format: a single tar with .PKGINFO followed by the files
+  .apk  apk-tools v2 format: gzip members for control and data
 
 Both are unsigned. OpenWrt accepts an unsigned package that is installed
 explicitly (`apk add --allow-untrusted <file>` or `opkg install <file>`). For a
@@ -355,13 +355,13 @@ def build_ipk(binary: str, version: str, arch: str, out_dir: str) -> str:
                 add_file(tar, path, mode, data)
     data_gz = gzip_bytes(dbuf.getvalue())
 
-    # --- concatenation ---
+    # Match OpenWrt scripts/ipkg-build, including the outer archive.
     name = f"{PKG_NAME}_{version}_{arch}.ipk"
     dest = os.path.join(out_dir, name)
-    with open(dest, "wb") as out:
-        out.write(b"2.0\n")  # debian-binary
-        out.write(control_gz)
-        out.write(data_gz)
+    with tarfile.open(dest, "w:gz", format=tarfile.GNU_FORMAT) as package:
+        add_file(package, "./debian-binary", 0o644, b"2.0\n")
+        add_file(package, "./data.tar.gz", 0o644, data_gz)
+        add_file(package, "./control.tar.gz", 0o644, control_gz)
     return dest
 
 
@@ -879,6 +879,15 @@ def detect_arch(binary: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+def package_versions(version: str) -> tuple[str, str]:
+    """Render a release candidate in the version syntax of opkg and apk."""
+    match = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)-(alpha|beta|rc)\.([0-9]+)", version)
+    if not match:
+        return version, version
+    base, stage, number = match.groups()
+    return f"{base}~{stage}.{number}", f"{base}_{stage}{number}"
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--binary", help="path to a cross-compiled lanory binary")
@@ -913,6 +922,7 @@ def main(argv: list[str]) -> int:
         return 1
 
     global _BINARY_SIZE
+    ipk_version, apk_version = package_versions(args.version)
     built = []
     for binary in binaries:
         arch = args.arch or detect_arch(binary)
@@ -920,12 +930,12 @@ def main(argv: list[str]) -> int:
         _META_CACHE_INVALIDATE()
 
         if args.format in ("ipk", "both"):
-            built.append(build_ipk(binary, args.version, arch, args.out))
+            built.append(build_ipk(binary, ipk_version, arch, args.out))
         if args.format in ("apk", "both"):
-            built.append(build_apk(binary, args.version, arch, args.out))
+            built.append(build_apk(binary, apk_version, arch, args.out))
 
     if args.luci:
-        built.append(build_luci_apk(args.version, args.out))
+        built.append(build_luci_apk(apk_version, args.out))
 
     for path in built:
         size = os.path.getsize(path)
