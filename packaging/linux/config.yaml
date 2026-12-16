@@ -35,6 +35,8 @@ collectors:
   lldp: false
   mdns: false
   ssdp: false
+  ssdp_interface: "br-lan"
+  wireless: false
   snmp: false
   scan: false
 

@@ -410,6 +410,10 @@ func TestMetadata(t *testing.T) {
 // TestResponseParsing checks the low level parsers against shapes a real device
 // may return.
 func TestResponseParsing(t *testing.T) {
+	capabilitiesFromResponse := func(want adapters.Capability, body []byte) (adapters.CapabilitySet, bool) {
+		caps, _, _ := parseResponse(adapters.Config{}, "", want, body)
+		return caps, len(caps) > 0
+	}
 	if _, ok := capabilitiesFromResponse(adapters.CapWirelessClients, []byte(`{"list":[]}`)); !ok {
 		t.Error("an empty client list still proves the endpoint exists")
 	}
@@ -428,7 +432,10 @@ func TestResponseParsing(t *testing.T) {
 	if !ok {
 		t.Fatal("a shaped client list did not prove the capability")
 	}
-	for _, want := range []adapters.Capability{adapters.CapWirelessClients, adapters.CapConnectionType, adapters.CapSignal} {
+	if caps.Has(adapters.CapSignal) || caps.Has(adapters.CapSSID) || caps.Has(adapters.CapWiredClients) || caps.Has(adapters.CapBand) {
+		t.Fatalf("a wireless flag invented capabilities: %v", caps)
+	}
+	for _, want := range []adapters.Capability{adapters.CapWirelessClients, adapters.CapConnectionType} {
 		if !caps.Has(want) {
 			t.Errorf("a list with a wireless flag did not prove %s", want)
 		}
@@ -451,4 +458,23 @@ func capabilityIn(set []adapters.Capability, want adapters.Capability) bool {
 		}
 	}
 	return false
+}
+
+func TestAdapterRejectsMalformedAndReflectedFields(t *testing.T) {
+	cfg := adapters.Config{Credential: adapters.NewCredential(adapters.CredentialToken, "", "test-token")}
+	for _, body := range []string{
+		`{"list":"not an array"}`,
+		`{"list":[{"mac":"not a mac","wireless":true}]}`,
+		`{"code":401,"list":[{"mac":"06:77:88:99:aa:d2"}]}`,
+		`{"list":[{"mac":"06:77:88:99:aa:d2","name":"test-token"}]}`,
+	} {
+		caps, rows, _ := parseResponse(cfg, "", adapters.CapWirelessClients, []byte(body))
+		if len(caps) > 0 || len(rows) > 0 {
+			t.Fatal("unexpected observations for malformed or reflected fields")
+		}
+	}
+	caps, rows, _ := parseResponse(cfg, "", adapters.CapConnectionType, []byte(`{"clients":[{"mac":"06:77:88:99:aa:d2","wireless":"unknown","online":"unknown"}]}`))
+	if len(rows) != 1 || rows[0].Attributes["connection"] != "" || caps.Has(adapters.CapWiredClients) || caps.Has(adapters.CapOnlineStatus) {
+		t.Fatal("unknown fields were interpreted as wired or offline")
+	}
 }

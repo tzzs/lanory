@@ -28,7 +28,7 @@ In scope:
 | A malicious web page open in a browser on the LAN | cross-site requests to Lanory | CSRF header requirement, no wildcard CORS |
 | Someone who can read the flash | credentials, history | no secrets at rest beyond the token file; DB is not encrypted |
 | A malicious device on the LAN | spoofed mDNS/FDB entries, junk devices | all inference is evidence-based with confidence; nothing is executed from network input |
-| A compromised vendor router | credential theft, SSRF pivot | adapter targets are fixed by configuration; responses are treated as untrusted JSON |
+| A compromised vendor router | credential theft, SSRF pivot | adapter reads require an authorized private address; responses are treated as untrusted JSON |
 
 Out of scope:
 
@@ -48,7 +48,7 @@ Out of scope:
 | `/api/v1/topology/evidence` | **raw `ip`/`bridge`/`dhcp` output** for every edge |
 | `/api/v1/events` | history of who came online, who went offline, when |
 | `/api/v1/monitoring/history` | latency and loss per device over time |
-| `/api/v1/settings` | configuration, including adapter targets (not secrets) |
+| `/api/v1/settings` | validated user settings, excluding credentials and adapter targets |
 | `/api/v1/events/stream` | the same data live |
 
 The raw evidence endpoint is the most revealing: it can contain MAC addresses,
@@ -111,8 +111,18 @@ Do not port-forward the UI.
 
 ## Credential handling
 
-Adapter credentials (a Xiaomi router's token, a generic router's basic-auth pair)
-are the only secrets Lanory holds besides its own auth token.
+Manual [adapter reads](adapters.md) use a separate administrator bearer.
+The browser requires a secure context to submit credentials. Direct API
+clients should use an HTTPS reverse proxy or loopback. Generic and Xiaomi
+reads use the authorized private IP on port 443. TP-Link, ASUS, Huawei and
+SNMP table reads accept local exports or a fixed HTTPS export path. They
+do not contact other endpoints from an export. Only the normalized report
+survives the request in memory. Reports can be explicitly forgotten.
+
+[Site keys](sites.md) come from the process environment. Each key can write
+one snapshot at a single site. Administrator access is required to read or
+delete remote graphs. Remote data never authorizes a local probe. Keys are
+excluded from settings, printable configuration and exported snapshots.
 
 Rules, each enforced by a test in `internal/adapters`:
 
@@ -151,16 +161,16 @@ These are product requirements, implemented and tested:
   only targets subnets listed in `discovery.subnets` or derived from configured
   LAN interfaces, and each target is validated against the SSRF guard.
 - **Never phone home.** There is no telemetry endpoint, no update check, no
-  analytics. The only outbound connections are probes you configured and adapters
-  you enabled.
+  analytics. The only outbound connections are probes you configured and explicitly enabled adapters and agent uploads.
 
 ## Outbound requests and SSRF
 
-Three features make Lanory open an outbound connection:
+Outbound connections include the following.
 
 1. **Device probes** — to an address that belongs to a discovered device.
 2. **Network probes** — to a user-configured target.
-3. **Router adapters** — to a user-configured management address.
+3. **Router adapters** — to an authorized management or export address.
+4. **Agent reports** — to the operator's HTTPS hub, with redirects disabled.
 
 The SSRF guard (`internal/api/ssrf.go`) validates every target:
 
@@ -191,9 +201,10 @@ anyone with the device. If that matters to you, put the data directory on an
 encrypted volume, or accept that a device inventory is not a secret worth
 encrypting a router's flash for.
 
-`database.retention_days` prunes probe results (default 30 days). Event and raw
-evidence deletion methods are not scheduled yet. The device list itself is kept
-indefinitely, because deleting a device the user renamed would be worse.
+`database.retention_days` applies at startup and periodically to probes,
+events and raw evidence (default 30 days). Port traffic has a separate 24-hour
+window. Devices and each site's most recent report persist until removed.
+Back up before upgrading and keep topology files and reports private.
 
 ## Filesystem and process hardening
 

@@ -6,6 +6,7 @@
  * parsing messages.
  */
 
+import type { TrafficHistory, TrafficRange } from '@/features/monitoring/traffic'
 import type {
   Device,
   DeviceList,
@@ -91,7 +92,7 @@ export function writeToken(token: string | null): void {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase()
   const mutating = method !== 'GET' && method !== 'HEAD'
 
@@ -197,6 +198,8 @@ export const api = {
 
   // ---- monitoring ----
   monitoringStatus: () => request<MonitoringStatus>('/monitoring/status'),
+  monitoringTraffic: (query: { interface: string; range: TrafficRange }, signal?: AbortSignal) =>
+    request<TrafficHistory>('/monitoring/traffic' + qs(query), { signal }),
   probes: () => request<{ probes: ProbeTarget[] }>('/monitoring/probes'),
   createProbe: (body: CreateProbeRequest) =>
     request<ProbeTarget>('/monitoring/probes', { method: 'POST', body: JSON.stringify(body) }),

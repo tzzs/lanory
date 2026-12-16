@@ -50,6 +50,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26.x"
+      - run: sh scripts/ci/go-modules.sh
       - name: Check formatting
         run: |
           unformatted="$(gofmt -l cmd internal)"
@@ -112,6 +113,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26.x"
+      - run: sh scripts/ci/go-modules.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-dist
@@ -156,6 +158,7 @@ jobs:
         run: |
           chmod +x dist/lanory-linux-amd64
           python3 scripts/ci/assert_demo_mode.py dist/lanory-linux-amd64 "$VERSION"
+          python3 scripts/ci/assert_sites.py dist/lanory-linux-amd64
 
   packaging:
     name: OpenWrt, LuCI and systemd
@@ -184,16 +187,29 @@ jobs:
         run: |
           mkdir -p dist
           cp binaries/lanory-linux-{amd64,arm64,armv7,386} dist/
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
           python3 packaging/openwrt/mkpackage.py --all --luci --binary-dir dist --version "$VERSION" --out dist/packages
           python3 -B packaging/openwrt/verify-packages.py --release-version "$VERSION"
           for ipk in dist/packages/*.ipk; do tar -tzf "$ipk"; done
           cd dist/packages
           sha256sum -- *.ipk *.apk > SHA256SUMS
           sha256sum --check SHA256SUMS
-      - name: Verify systemd unit with its executable installed
+      - name: Start, restart and stop the packaged systemd service
         run: |
           sudo install -m 0755 dist/lanory-linux-amd64 /usr/bin/lanory
           systemd-analyze verify packaging/linux/lanory.service
+          sudo install -m 0644 packaging/linux/lanory.service /run/systemd/system/
+          sudo install -d /etc/lanory /var/lib/lanory
+          printf 'server:\n  host: 127.0.0.1\ndemo:\n  enabled: true\n' | sudo tee /etc/lanory/config.yaml
+          sudo systemctl daemon-reload
+          for action in start restart; do
+            sudo systemctl "$action" lanory
+            curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8787/api/v1/health |
+              jq -e '.status == "ok" and .demo_mode == true'
+          done
+          sudo systemctl stop lanory
+          test "$(systemctl is-active lanory || true)" = inactive
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lanory-openwrt-packages
@@ -234,11 +250,50 @@ jobs:
             echo "::error::Tag $TAG does not point at the tested commit"
             exit 1
           fi
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft | grep -q '"isDraft":false'; then
-            echo "Already published $TAG"
-            exit 0
+          # Stage first. Recover only our own draft for this exact commit.
+          marker="<!-- lanory-ci:$GITHUB_SHA -->"
+          if info=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,body,databaseId); then
+            if [[ $(jq -r .isDraft <<< "$info") == false ]]; then
+              echo "Already published $TAG"
+              exit 0
+            fi
+            jq -e --arg marker "$marker" '.body | contains($marker)' <<< "$info" >/dev/null
+          else
+            args=()
+            if [[ "$PRERELEASE" == true ]]; then args+=(--prerelease); fi
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+              --target "$GITHUB_SHA" --generate-notes --notes "$marker" "${args[@]}"
           fi
-          args=()
-          if [[ "$PRERELEASE" == true ]]; then args+=(--prerelease); fi
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            "${args[@]}" ./*.apk ./*.ipk SHA256SUMS
+          id=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          assets="$repo/releases/$id/assets"
+          files=(./*.apk ./*.ipk SHA256SUMS)
+          [[ ${#files[@]} == 10 ]]
+          existing=$(gh api "$assets" --jq '.[].name')
+          for file in "${files[@]}"; do
+            if ! grep -Fxq "${file##*/}" <<< "$existing"; then
+              gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$file"
+            fi
+          done
+          # Compare the digest reported by GitHub for every uploaded file.
+          sha256sum -- *.apk *.ipk SHA256SUMS | LC_ALL=C sort > expected
+          gh api "$assets" --jq '.[] | (.digest | ltrimstr("sha256:")) + "  " + .name' | LC_ALL=C sort > uploaded
+          diff -u expected uploaded
+          [[ $(gh api "$repo/commits/refs/tags/$TAG" --jq .sha) == "$GITHUB_SHA" ]]
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft=false
+
+  verify-release:
+    name: Verify published packages
+    needs: [plan, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Download and check the public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.plan.outputs.version }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY"
+          files=(*.apk *.ipk)
+          [[ ${#files[@]} == 9 ]]
+          sha256sum -- *.ipk *.apk | diff -u SHA256SUMS -

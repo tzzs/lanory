@@ -37,6 +37,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -85,12 +86,10 @@ type Adapter struct {
 	client *http.Client
 	dialer func(ctx context.Context, network, addr string) (net.Conn, error)
 
+	probeMu  sync.Mutex
 	mu       sync.Mutex
 	status   adapters.Status
 	requests int
-	// stopped records the HTTP status that stopped the probe (401/403), so the
-	// status message can explain it without another request.
-	stopped int
 }
 
 // New builds a Xiaomi adapter.
@@ -115,15 +114,12 @@ func New(cfg adapters.Config) (adapters.Adapter, error) {
 			return http.ErrUseLastResponse
 		},
 		Transport: &http.Transport{
-			DialContext:           func(ctx context.Context, network, addr string) (net.Conn, error) { return a.dialer(ctx, network, addr) },
-			DisableKeepAlives:     true,
-			ResponseHeaderTimeout: cfg.Timeout,
-			TLSHandshakeTimeout:   cfg.Timeout,
-			TLSClientConfig: &tls.Config{
-				// Router certificates are self signed and scoped to the LAN.
-				InsecureSkipVerify: true, //nolint:gosec // self signed LAN certificate
-				MinVersion:         tls.VersionTLS12,
-			},
+			DialContext:            func(ctx context.Context, network, addr string) (net.Conn, error) { return a.dialer(ctx, network, addr) },
+			DisableKeepAlives:      true,
+			MaxResponseHeaderBytes: 16384,
+			ResponseHeaderTimeout:  cfg.Timeout,
+			TLSHandshakeTimeout:    cfg.Timeout,
+			TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
 		},
 	}
 	a.status = adapters.Status{
@@ -181,11 +177,13 @@ func (a *Adapter) Status() adapters.Status {
 // the single most important property of this method: an unconfigured adapter
 // must not touch the device at all.
 func (a *Adapter) Probe(ctx context.Context) ([]discovery.Result, error) {
+	a.probeMu.Lock()
+	defer a.probeMu.Unlock()
 	start := time.Now()
 	a.mu.Lock()
 	a.requests = 0
-	a.stopped = 0
 	a.mu.Unlock()
+	stopped := 0
 
 	status := adapters.Status{
 		AdapterID:     a.cfg.ID,
@@ -235,42 +233,52 @@ func (a *Adapter) Probe(ctx context.Context) ([]discovery.Result, error) {
 		collected   []discovery.Result
 		reachable   bool
 		authorised  bool
-		lastErr     error
 		stopAtFirst = false
 	)
 
 	for _, ep := range Endpoints {
-		if stopAtFirst {
+		if stopAtFirst || ctx.Err() != nil {
 			break
 		}
 		url := fmt.Sprintf("%s://%s%s", scheme, net.JoinHostPort(host, fmt.Sprint(a.cfg.Port)), ep.Path)
 		body, code, err := a.get(ctx, url)
 		if err != nil {
-			lastErr = err
-			continue
+			break
 		}
 		reachable = true
 		switch code {
 		case http.StatusOK:
 			// A 200 with a shaped body proves the capability. A 200 with an HTML
 			// login page does not.
-			if caps, ok := capabilitiesFromResponse(ep.Capability, body); ok {
+			caps, rows, doc := parseResponse(a.cfg, ep.Path, ep.Capability, body)
+			if len(caps) > 0 {
 				authorised = true
 				for _, c := range caps {
 					if !detected.Has(c) {
 						detected = append(detected, c)
 					}
 				}
-				if rs := resultsFromResponse(a.cfg, ep.Path, ep.Capability, body); len(rs) > 0 {
-					collected = append(collected, rs...)
+				if caps.Has(adapters.CapOperatingMode) {
+					status.OperatingMode = adapters.OperatingMode(stringField(doc, "mode"))
 				}
+				if caps.Has(adapters.CapModel) {
+					status.Model = stringField(doc, "model", "hardware")
+				}
+				if caps.Has(adapters.CapFirmware) {
+					status.Firmware = stringField(doc, "romversion", "firmware")
+				}
+				collected = append(collected, rows...)
 			}
 		case http.StatusUnauthorized, http.StatusForbidden:
 			// The credential was rejected. Stop: retrying with another password
 			// is credential guessing and is forbidden.
-			a.mu.Lock()
-			a.stopped = code
-			a.mu.Unlock()
+			stopped = code
+			status.Rejected = true
+			authorised = false
+			detected = nil
+			collected = nil
+			status.Model, status.Firmware = "", ""
+			status.OperatingMode = a.cfg.OperatingMode
 			stopAtFirst = true
 		default:
 			// 404, 500, a redirect to a captive portal: this endpoint is not
@@ -286,14 +294,10 @@ func (a *Adapter) Probe(ctx context.Context) ([]discovery.Result, error) {
 
 	switch {
 	case !reachable:
-		reason := "management API did not answer"
-		if lastErr != nil {
-			reason = "management API unreachable: " + sanitizeErr(lastErr)
-		}
-		status.Reason = reason + "; falling back to " + adapters.FallbackPassive
-	case a.stopped == http.StatusUnauthorized || a.stopped == http.StatusForbidden:
+		status.Reason = "management API did not answer, falling back to " + adapters.FallbackPassive
+	case stopped != 0:
 		status.Reason = fmt.Sprintf("management API rejected the configured credential (HTTP %d); "+
-			"Lanory did not retry. Falling back to %s", a.stopped, adapters.FallbackPassive)
+			"Lanory did not retry. Falling back to %s", stopped, adapters.FallbackPassive)
 	case len(detected) == 0:
 		status.Reason = "management API answered but exposed none of the endpoints this adapter " +
 			"understands; falling back to " + adapters.FallbackPassive
@@ -301,9 +305,6 @@ func (a *Adapter) Probe(ctx context.Context) ([]discovery.Result, error) {
 		status.Reason = "detected " + strings.Join(detected.Strings(), ", ")
 	}
 
-	if m := modelFromResponse(collected); m != "" {
-		status.Model = m
-	}
 	a.finish(status, start, nil)
 	return collected, nil
 }
@@ -343,118 +344,89 @@ func (a *Adapter) get(ctx context.Context, url string) ([]byte, int, error) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if resp.StatusCode != http.StatusOK {
+		return nil, resp.StatusCode, nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
+	if len(body) > maxBodyBytes {
+		return nil, resp.StatusCode, errors.New("response too large")
+	}
 	if err != nil {
 		return nil, resp.StatusCode, err
 	}
 	return body, resp.StatusCode, nil
 }
 
-// capabilitiesFromResponse decides which capabilities a response shape proves.
-//
-// The test is deliberately conservative: an HTML page (a login form, a captive
-// portal, a firmware upgrade notice) proves nothing, and a JSON document without
-// the expected key proves nothing either.
-//
-// A client list can prove more than one capability at once: when an entry
-// carries an explicit `wireless` flag, the device can distinguish wired from
-// wireless clients, so CapConnectionType comes with CapWirelessClients. Nothing
-// is granted without that explicit field.
-func capabilitiesFromResponse(want adapters.Capability, body []byte) (adapters.CapabilitySet, bool) {
+// parseResponse accepts only explicit, typed facts. A login page, error
+// envelope or malformed list cannot grant any capability.
+func parseResponse(cfg adapters.Config, path string, want adapters.Capability, body []byte) (adapters.CapabilitySet, []discovery.Result, map[string]any) {
 	var doc map[string]any
-	if err := json.Unmarshal(body, &doc); err != nil {
-		return nil, false
+	if cfg.Credential.Reflected(string(body)) || json.Unmarshal(body, &doc) != nil || doc["error"] != nil || (doc["code"] != nil && doc["code"] != float64(0)) {
+		return nil, nil, nil
 	}
-	if len(doc) == 0 {
-		return nil, false
-	}
+	var caps adapters.CapabilitySet
 	switch want {
 	case adapters.CapOperatingMode:
-		if hasAnyKey(doc, "mode", "wan", "hardware") {
-			return adapters.CapabilitySet{want}, true
+		switch adapters.OperatingMode(stringField(doc, "mode")) {
+		case adapters.ModeRouter, adapters.ModeAP, adapters.ModeBridge, adapters.ModeRepeater:
+			caps = append(caps, want)
 		}
 	case adapters.CapUplink:
-		if hasAnyKey(doc, "wan", "link", "ifname", "proto") {
-			return adapters.CapabilitySet{want}, true
+		if stringField(doc, "ifname", "link") != "" {
+			caps = append(caps, want)
 		}
 	case adapters.CapSSID:
-		if hasAnyKey(doc, "ssid", "wifi") || hasNestedList(doc, "list") {
-			return adapters.CapabilitySet{want}, true
-		}
-	case adapters.CapWirelessClients:
-		if hasAnyKey(doc, "list", "clients", "devices") || hasNestedList(doc, "list") {
-			caps := adapters.CapabilitySet{want, adapters.CapClients}
-			if listHasWirelessFlag(doc) {
-				caps = append(caps, adapters.CapConnectionType, adapters.CapWiredClients, adapters.CapSSID, adapters.CapBand, adapters.CapSignal)
-			}
-			return caps, true
-		}
-	case adapters.CapConnectionType:
-		if hasAnyKey(doc, "list", "devices", "mac") || hasNestedList(doc, "list") {
-			return adapters.CapabilitySet{want}, true
+		if stringField(doc, "ssid") != "" {
+			caps = append(caps, want)
 		}
 	case adapters.CapModel:
-		if hasAnyKey(doc, "hardware", "model", "romversion", "sys") {
-			return adapters.CapabilitySet{want}, true
+		if stringField(doc, "model", "hardware") != "" {
+			caps = append(caps, want)
+		}
+		if stringField(doc, "romversion", "firmware") != "" {
+			caps = append(caps, adapters.CapFirmware)
+		}
+	case adapters.CapWirelessClients, adapters.CapConnectionType:
+		for _, key := range []string{"list", "devices", "clients"} {
+			items, ok := doc[key].([]any)
+			if !ok {
+				continue
+			}
+			if len(items) == 0 {
+				return adapters.CapabilitySet{adapters.CapClients}, nil, doc
+			}
+			rows := clientResults(cfg, path, items)
+			return adapters.ClientCapabilities(rows), rows, doc
 		}
 	}
-	return nil, false
+	return caps, nil, doc
 }
 
-// listHasWirelessFlag reports whether any client entry carries an explicit
-// wireless / connection / type discriminator.
-func listHasWirelessFlag(doc map[string]any) bool {
-	list, ok := doc["list"].([]any)
-	if !ok {
-		return false
-	}
-	for _, item := range list {
-		entry, ok := item.(map[string]any)
+// clientResults turns well-shaped client observations into discovery results.
+func clientResults(cfg adapters.Config, path string, items []any) []discovery.Result {
+	now := time.Now().UTC()
+	var out []discovery.Result
+	for _, item := range items {
+		c, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
-		if _, ok := entry["wireless"]; ok {
-			return true
-		}
-		if _, ok := entry["connection"]; ok {
-			return true
-		}
-		if _, ok := entry["type"]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-// resultsFromResponse turns a shaped response into normalized observations.
-//
-// Only client list responses produce results; everything else contributes
-// capability facts to the status. The adapter never invents an observation it
-// cannot read.
-func resultsFromResponse(cfg adapters.Config, path string, cap adapters.Capability, body []byte) []discovery.Result {
-	if cap != adapters.CapWirelessClients && cap != adapters.CapConnectionType {
-		return nil
-	}
-	var doc struct {
-		List []map[string]any `json:"list"`
-	}
-	if err := json.Unmarshal(body, &doc); err != nil || len(doc.List) == 0 {
-		return nil
-	}
-	now := time.Now().UTC()
-	out := make([]discovery.Result, 0, len(doc.List))
-	for _, c := range doc.List {
-		mac := stringField(c, "mac", "macaddr", "hwaddr")
+		mac := adapters.ClientMAC(stringField(c, "mac", "macaddr", "hwaddr"))
 		if mac == "" {
 			continue
 		}
-		wireless := boolField(c, "wireless") || stringField(c, "connection") == "wireless" ||
-			stringField(c, "type") == "wifi"
-		attrs := map[string]string{
-			"adapter":    Name,
-			"adapter_id": cfg.ID,
-			"endpoint":   path,
-			"connection": "wired",
+		wireless, known := boolFieldOK(c, "wireless")
+		if !known {
+			switch strings.ToLower(stringField(c, "connection", "type")) {
+			case "wireless", "wifi":
+				wireless, known = true, true
+			case "wired", "ethernet":
+				known = true
+			}
+		}
+		attrs := map[string]string{"adapter": Name, "adapter_id": cfg.ID, "endpoint": path, "mac": mac}
+		if known && !wireless {
+			attrs["connection"] = "wired"
 		}
 		if wireless {
 			attrs["connection"] = "wireless"
@@ -464,12 +436,12 @@ func resultsFromResponse(cfg adapters.Config, path string, cap adapters.Capabili
 			if band := stringField(c, "band", "frequency"); band != "" {
 				attrs["band"] = band
 			}
-			if v, ok := intField(c, "signal", "rssi", "signal_strength"); ok {
+			if v, ok := intField(c, "signal", "rssi", "signal_strength"); ok && v < 0 && v >= -127 {
 				attrs["signal_dbm"] = fmt.Sprint(v)
 			}
 		}
-		if ip := stringField(c, "ip", "ipaddr", "address"); ip != "" {
-			attrs["ip"] = ip
+		if ip, err := netip.ParseAddr(stringField(c, "ip", "ipaddr", "address")); err == nil && ip.Zone() == "" && !ip.IsMulticast() && !ip.IsUnspecified() {
+			attrs["ip"] = ip.String()
 		}
 		if host := stringField(c, "name", "hostname", "devname"); host != "" {
 			attrs["hostname"] = host
@@ -502,16 +474,6 @@ func resultsFromResponse(cfg adapters.Config, path string, cap adapters.Capabili
 	return out
 }
 
-// modelFromResponse extracts a model string, if the adapter saw one.
-func modelFromResponse(results []discovery.Result) string {
-	for _, r := range results {
-		if m := r.Attributes["model"]; m != "" {
-			return m
-		}
-	}
-	return ""
-}
-
 // finish stores the status and records the final duration.
 func (a *Adapter) finish(s adapters.Status, start time.Time, err error) {
 	if s.CheckedAt.IsZero() {
@@ -531,44 +493,15 @@ func (a *Adapter) finish(s adapters.Status, start time.Time, err error) {
 // helpers
 // ---------------------------------------------------------------------------
 
-func hasAnyKey(doc map[string]any, keys ...string) bool {
-	for _, k := range keys {
-		if _, ok := doc[k]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-// hasNestedList reports whether a nested object carries a list of objects.
-func hasNestedList(doc map[string]any, key string) bool {
-	v, ok := doc[key]
-	if !ok {
-		return false
-	}
-	switch t := v.(type) {
-	case []any:
-		return len(t) > 0
-	case map[string]any:
-		return len(t) > 0
-	}
-	return false
-}
-
 func stringField(m map[string]any, keys ...string) string {
 	for _, k := range keys {
 		if v, ok := m[k]; ok {
-			if s, ok := v.(string); ok {
-				return s
+			if s, ok := v.(string); ok && len(s) <= 128 && !strings.ContainsAny(s, "\r\n\x00") {
+				return strings.TrimSpace(s)
 			}
 		}
 	}
 	return ""
-}
-
-func boolField(m map[string]any, keys ...string) bool {
-	v, _ := boolFieldOK(m, keys...)
-	return v
 }
 
 func boolFieldOK(m map[string]any, keys ...string) (bool, bool) {
@@ -578,9 +511,16 @@ func boolFieldOK(m map[string]any, keys ...string) (bool, bool) {
 			case bool:
 				return t, true
 			case float64:
-				return t != 0, true
+				if t == 0 || t == 1 {
+					return t == 1, true
+				}
 			case string:
-				return t == "1" || strings.EqualFold(t, "true") || strings.EqualFold(t, "online"), true
+				switch strings.ToLower(t) {
+				case "1", "true", "online":
+					return true, true
+				case "0", "false", "offline":
+					return false, true
+				}
 			}
 		}
 	}
@@ -592,7 +532,9 @@ func intField(m map[string]any, keys ...string) (int, bool) {
 		if v, ok := m[k]; ok {
 			switch t := v.(type) {
 			case float64:
-				return int(t), true
+				if math.Trunc(t) == t {
+					return int(t), true
+				}
 			case int:
 				return t, true
 			}
@@ -611,18 +553,4 @@ func isLoopback(host string) bool {
 		return false
 	}
 	return ip.IsLoopback()
-}
-
-// sanitizeErr strips the URL from a transport error.
-func sanitizeErr(err error) string {
-	if err == nil {
-		return ""
-	}
-	msg := err.Error()
-	if i := strings.Index(msg, "://"); i >= 0 {
-		if j := strings.Index(msg[i:], " "); j > 0 {
-			return msg[:i] + "[url]" + msg[i+j:]
-		}
-	}
-	return msg
 }

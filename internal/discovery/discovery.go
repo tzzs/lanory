@@ -208,6 +208,8 @@ const (
 const (
 	// ConfidenceLLDP: an observed neighbour advertisement from the peer.
 	ConfidenceLLDP = 0.95
+	// ConfidenceWireless: an associated station reported by the local AP.
+	ConfidenceWireless = 0.95
 	// ConfidenceDHCP: the DHCP server assigned the address to the MAC.
 	ConfidenceDHCP = 0.85
 	// ConfidenceNeighbor: an active ARP/NDP exchange.

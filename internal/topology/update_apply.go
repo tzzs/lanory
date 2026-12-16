@@ -208,6 +208,7 @@ func (u *UpdateEngine) applyDevices(ctx context.Context, batch *observationBatch
 		}
 		ing := Ingest{
 			MAC:        f.MAC,
+			Vendor:     f.Vendor,
 			Hostname:   f.Hostname,
 			Addresses:  f.Addresses,
 			Source:     dominantSource(f),
@@ -240,8 +241,7 @@ func (u *UpdateEngine) applyDevices(ctx context.Context, batch *observationBatch
 
 	// Second pass: hosts known only by address.
 	//
-	// These come from active scanning, where an echo reply proves a host exists
-	// but cannot reveal its MAC. They are resolved by address at deliberately low
+	// Active scans and passive SSDP can identify an IP without a MAC. They are resolved by address at deliberately low
 	// confidence and without a MAC identity, so a later ARP, NDP or DHCP
 	// observation for the same address merges into the same device rather than
 	// creating a duplicate.
@@ -250,14 +250,25 @@ func (u *UpdateEngine) applyDevices(ctx context.Context, batch *observationBatch
 			return err
 		}
 		f := batch.byIP[addr]
-		if f == nil || f.Address == "" {
+		if f == nil || f.Address == "" || wanPorts[f.Interface] {
 			continue
 		}
-		// If a MAC-based pass already claimed this address, do not create a
-		// second device for it.
+		// Keep the stronger address binding if a MAC already claimed it.
+		// A repeated address-only announcement can refresh its own identity.
 		if dev, err := u.store.FindDeviceByAddress(f.Family, f.Address); err == nil && dev != nil {
-			f.deviceID = dev.ID
-			continue
+			if dev.IsSelf {
+				continue
+			}
+			if !f.Sources[model.SourceSSDP] || dev.PrimaryMAC != "" || dev.IsManual || dev.IsLocked {
+				f.deviceID = dev.ID
+				if f.Sources[model.SourceSSDP] {
+					if err := u.store.AddDeviceSource(dev.ID, model.SourceSSDP); err != nil {
+						res.Errors = append(res.Errors, err)
+					}
+				}
+				u.saveAddressEvidence(f, res)
+				continue
+			}
 		}
 		ing := Ingest{
 			Hostname: f.Hostname,
@@ -284,22 +295,26 @@ func (u *UpdateEngine) applyDevices(ctx context.Context, batch *observationBatch
 			res.DevicesUpdated++
 		}
 		f.deviceID = dev.ID
-		for _, ev := range f.Evidence {
-			if err := u.store.SaveEvidence(&model.DiscoveryEvidence{
-				Collector:    ev.Collector,
-				SubjectType:  "device",
-				SubjectID:    dev.ID,
-				EvidenceType: ev.EvidenceType,
-				RawData:      ev.Raw,
-				ObservedAt:   ev.ObservedAt,
-			}); err != nil {
-				res.Errors = append(res.Errors, err)
-			} else {
-				res.EvidenceSaved++
-			}
-		}
+		u.saveAddressEvidence(f, res)
 	}
 	return nil
+}
+
+func (u *UpdateEngine) saveAddressEvidence(f *ipFacts, res *UpdateResult) {
+	for _, ev := range f.Evidence {
+		if err := u.store.SaveEvidence(&model.DiscoveryEvidence{
+			Collector:    ev.Collector,
+			SubjectType:  "device",
+			SubjectID:    f.deviceID,
+			EvidenceType: ev.EvidenceType,
+			RawData:      ev.Raw,
+			ObservedAt:   ev.ObservedAt,
+		}); err != nil {
+			res.Errors = append(res.Errors, err)
+		} else {
+			res.EvidenceSaved++
+		}
+	}
 }
 
 // dominantIPSource picks the collector that contributed most to an address-only
@@ -364,29 +379,22 @@ func (u *UpdateEngine) applyEdges(ctx context.Context, batch *observationBatch, 
 			if iface.BridgeID != "" && p.Bridge != "" && iface.BridgeID != p.Bridge {
 				continue
 			}
-			bridge := p.Bridge
-			if bridge == "" {
-				bridge = iface.BridgeID
+			if iface.Role == model.InterfaceRoleWAN || f.deviceID == self.ID {
+				continue
 			}
-			conf := Combine([]Evidence{{
-				Source:     p.Source,
-				Confidence: discovery.ConfidenceFDB,
-				ObservedAt: p.Observed,
-			}})
-			// A DHCP lease for the same device raises the confidence: two
-			// independent sources now agree the device exists, even though only
-			// the FDB speaks about the port.
-			if f.Lease != nil {
+			conf := BoostForSource(p.Source)
+			if p.Kind == model.EdgeTypeObservedMACPort && f.Lease != nil {
 				conf = Combine([]Evidence{
 					{Source: p.Source, Confidence: discovery.ConfidenceFDB},
 					{Source: model.SourceDHCP, Confidence: discovery.ConfidenceDHCP},
 				})
 			}
+			batch.observed[edgeObservation{self.ID, f.deviceID, iface.ID, p.Kind}] = true
 			created, err := u.saveEdge(&model.TopologyEdge{
 				SourceID:          self.ID,
 				TargetID:          f.deviceID,
 				SourceInterfaceID: iface.ID,
-				EdgeType:          model.EdgeTypeObservedMACPort,
+				EdgeType:          p.Kind,
 				DiscoverySource:   p.Source,
 				Confidence:        conf,
 				Status:            model.EdgeStatusLinkUp,
@@ -427,9 +435,6 @@ func (u *UpdateEngine) saveEdge(e *model.TopologyEdge, f *macFacts, p macPort) (
 	if existing != nil && (existing.Locked || existing.UserConfirmed) {
 		// The user owns this relation. Record that it is still being observed,
 		// but change nothing.
-		_, _ = u.store.UpdateEdge(existing.ID, map[string]any{
-			"status": string(e.Status),
-		})
 		return false, u.saveEdgeEvidence(existing, f, p)
 	}
 	created := existing == nil
@@ -447,14 +452,17 @@ func (u *UpdateEngine) saveEdgeEvidence(e *model.TopologyEdge, f *macFacts, p ma
 	if e.ID == "" {
 		return nil
 	}
-	raw := fmt.Sprintf("%s dev %s master %s %s",
-		database.FormatMAC(f.MAC), p.Port, p.Bridge, p.EntryType)
+	raw, kind := p.Raw, string(p.Kind)
+	if p.Kind == model.EdgeTypeObservedMACPort {
+		raw = strings.TrimSpace(fmt.Sprintf("%s dev %s master %s %s", database.FormatMAC(f.MAC), p.Port, p.Bridge, p.EntryType))
+		kind = "fdb"
+	}
 	ev := &model.DiscoveryEvidence{
-		Collector:    model.CollectorBridgeFDB,
+		Collector:    collectorFor(p.Source),
 		SubjectType:  "edge",
 		SubjectID:    e.ID,
-		EvidenceType: "fdb",
-		RawData:      strings.TrimSpace(raw),
+		EvidenceType: kind,
+		RawData:      raw,
 		ObservedAt:   p.Observed,
 	}
 	if err := u.store.SaveEvidence(ev); err != nil {
@@ -462,7 +470,7 @@ func (u *UpdateEngine) saveEdgeEvidence(e *model.TopologyEdge, f *macFacts, p ma
 	}
 	// Also record the DHCP lease when there is one, so the edge shows both
 	// agreeing sources.
-	if f.Lease != nil {
+	if p.Kind == model.EdgeTypeObservedMACPort && f.Lease != nil {
 		_ = u.store.SaveEvidence(&model.DiscoveryEvidence{
 			Collector:    model.CollectorDHCP,
 			SubjectType:  "edge",
@@ -507,36 +515,21 @@ func (u *UpdateEngine) markStale(ctx context.Context, batch *observationBatch, a
 	if err != nil {
 		return fmt.Errorf("topology: list edges: %w", err)
 	}
-	// observedTuples is the set of (device, port) relations this run actually
-	// saw. Comparing tuples rather than just devices is what lets the engine
-	// notice that a device moved from eth1 to eth2: the device is still
-	// present, but the eth1 relation is no longer supported.
-	observedTuples := map[string]bool{}
-	observedDevices := map[string]bool{}
-	for _, mac := range batch.sortedMACs() {
-		f := batch.byMAC[mac]
-		if f.deviceID == "" {
-			continue
-		}
-		observedDevices[f.deviceID] = true
-		for _, p := range f.Ports {
-			observedTuples[f.deviceID+"|"+p.Port] = true
-		}
-	}
-
 	for _, e := range edges {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if e.EdgeType != model.EdgeTypeObservedMACPort {
+		if e.Locked || e.UserConfirmed || !batch.completed[collectorFor(e.DiscoverySource)] {
 			continue
 		}
-		if e.Locked || e.UserConfirmed {
+		switch {
+		case e.EdgeType == model.EdgeTypeObservedMACPort && e.DiscoverySource == model.SourceBridgeFDB:
+		case e.EdgeType == model.EdgeTypePhysicalLink && e.DiscoverySource == model.SourceLLDP:
+		case e.EdgeType == model.EdgeTypeWirelessAssoc && e.DiscoverySource == model.SourceWireless:
+		default:
 			continue
 		}
-		// The edge is still supported when the same device was seen on the
-		// same port this run.
-		if observedTuples[e.TargetID+"|"+e.Label] {
+		if batch.observed[edgeObservation{e.SourceID, e.TargetID, e.SourceInterfaceID, e.EdgeType}] {
 			continue
 		}
 		// The edge predates this run only if its last observation is older.
@@ -548,7 +541,6 @@ func (u *UpdateEngine) markStale(ctx context.Context, batch *observationBatch, a
 		if e.Unverified {
 			continue
 		}
-		_ = observedDevices
 		if _, err := u.store.UpdateEdge(e.ID, map[string]any{
 			"unverified": true,
 			"status":     string(model.EdgeStatusUnverified),
@@ -814,7 +806,7 @@ func (u *UpdateEngine) bridgePorts(self *model.Device) (map[string]*model.Networ
 // that observed it, so the device's provenance reflects its best evidence.
 func dominantSource(f *macFacts) model.DiscoverySource {
 	order := []model.DiscoverySource{
-		model.SourceManual, model.SourceLLDP, model.SourceDHCP,
+		model.SourceManual, model.SourceLLDP, model.SourceDHCP, model.SourceWireless,
 		model.SourceARP, model.SourceNDP, model.SourceBridgeFDB,
 		model.SourceMDNS, model.SourceOpenWRT,
 	}
@@ -830,6 +822,9 @@ func dominantSource(f *macFacts) model.DiscoverySource {
 // assertion: the identity engine only applies it to devices whose type is still
 // unknown, and the user can always override it.
 func typeHint(f *macFacts) model.DeviceType {
+	if f.Hint != "" {
+		return f.Hint
+	}
 	h := strings.ToLower(f.Hostname)
 	switch {
 	case h == "":

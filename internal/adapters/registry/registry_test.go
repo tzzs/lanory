@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -13,8 +14,8 @@ import (
 func TestEveryShippedAdapterBuilds(t *testing.T) {
 	r := New()
 	vendors := r.Vendors()
-	if len(vendors) != 2 {
-		t.Fatalf("Vendors() = %v, want generic and xiaomi", vendors)
+	if !slices.Equal(vendors, []string{"generic", "xiaomi", "tplink", "asus", "huawei", "snmp"}) {
+		t.Fatalf("unexpected vendors: %v", vendors)
 	}
 	for _, vendor := range vendors {
 		a, err := r.Build(adapters.Config{
@@ -41,15 +42,6 @@ func TestEveryShippedAdapterBuilds(t *testing.T) {
 // TestUnconfiguredAdaptersAreSafe is the end-to-end degradation test: building
 // and probing every shipped adapter against an address that cannot answer must
 // produce zero results and a nil error, and must never guess a credential.
-//
-// The per-adapter request rule differs on purpose:
-//
-//   - the Xiaomi adapter needs a credential to do anything, so it makes ZERO
-//     requests without one. Trying an anonymous or default-password request
-//     would be credential guessing, which the spec forbids;
-//   - the Generic adapter's whole job is to find out whether a management
-//     endpoint exists, and it does that with unauthenticated requests that carry
-//     no Authorization header, so it is allowed to make them.
 func TestUnconfiguredAdaptersAreSafe(t *testing.T) {
 	r := New()
 	for _, vendor := range r.Vendors() {
@@ -73,8 +65,8 @@ func TestUnconfiguredAdaptersAreSafe(t *testing.T) {
 		if st.Authenticated {
 			t.Errorf("%s: Status().Authenticated = true with no credential", vendor)
 		}
-		if vendor == "xiaomi" && st.Requests != 0 {
-			t.Errorf("xiaomi: Probe made %d requests with no credential, want 0", st.Requests)
+		if st.Requests != 0 {
+			t.Errorf("%s: Probe made %d requests with no credential, want 0", vendor, st.Requests)
 		}
 		if st.Error != "" {
 			t.Errorf("%s: an unreachable device must not produce an error, got %q", vendor, st.Error)

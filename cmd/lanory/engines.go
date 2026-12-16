@@ -20,6 +20,8 @@ import (
 	"github.com/lanory/lanory/internal/discovery/ndp"
 	"github.com/lanory/lanory/internal/discovery/openwrt"
 	"github.com/lanory/lanory/internal/discovery/scan"
+	"github.com/lanory/lanory/internal/discovery/ssdp"
+	"github.com/lanory/lanory/internal/discovery/wireless"
 	"github.com/lanory/lanory/internal/events"
 	"github.com/lanory/lanory/internal/model"
 	"github.com/lanory/lanory/internal/monitoring"
@@ -128,7 +130,11 @@ func registerCollectors(reg *discovery.Registry, cfg *config.Config) {
 		fdb.New(),
 		lldp.New(),
 		mdns.New(),
+		wireless.New(),
 	)
+	if cfg != nil {
+		reg.Register(ssdp.New(cfg.Collectors.SSDPInterface))
+	}
 	if cfg != nil && cfg.Collectors.Scan && len(cfg.Discovery.Subnets) > 0 {
 		limit := scan.DefaultLimit()
 		limit.AuthorisedSubnets = cfg.Discovery.Subnets

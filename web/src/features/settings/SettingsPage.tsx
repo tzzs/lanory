@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Moon, Sun, MonitorCog } from 'lucide-react'
 import { t } from '@/i18n'
+import { Adapters } from './Adapters'
 import { useSettings, usePatchSettings, useDiscoveryStatus, useHealth } from '@/hooks/useApi'
 import { useUIStore } from '@/stores/ui'
 import { setTheme, type ThemeMode } from '@/lib/theme'
@@ -205,6 +206,8 @@ export function SettingsPage() {
           </CardBody>
         </Card>
       ) : null}
+
+      <Adapters demo={health.data?.demo_mode ?? bool('demo.enabled')} />
 
       {/* monitoring */}
       <Card>

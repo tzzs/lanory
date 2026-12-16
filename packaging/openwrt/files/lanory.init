@@ -95,6 +95,7 @@ lanory_yaml_bool() {
 lanory_generate_config() {
 	local enabled host port data_dir discovery_enabled monitor_enabled
 	local discovery_interval log_level base_path
+	local lldp wireless ssdp ssdp_interface
 
 	config_load lanory
 	config_get enabled      main enabled      1
@@ -104,6 +105,13 @@ lanory_generate_config() {
 	config_get base_path    main base_path    ""
 	config_get discovery_enabled discovery enabled 1
 	config_get discovery_interval discovery interval 10m
+	config_get lldp discovery lldp 0
+	config_get wireless discovery wireless 0
+	config_get ssdp discovery ssdp 0
+	config_get ssdp_interface discovery ssdp_interface br-lan
+	case "$ssdp_interface" in
+		''|*[!a-zA-Z0-9_.-]*) ssdp_interface=''; ssdp=0 ;;
+	esac
 	config_get monitor_enabled monitoring enabled 1
 	config_get log_level    logging level     info
 
@@ -141,9 +149,11 @@ collectors:
   ndp: true
   dhcp: true
   fdb: true
-  lldp: false
+  lldp: $(lanory_yaml_bool "$lldp" 0)
   mdns: false
-  ssdp: false
+  ssdp: $(lanory_yaml_bool "$ssdp" 0)
+  ssdp_interface: "$ssdp_interface"
+  wireless: $(lanory_yaml_bool "$wireless" 0)
   snmp: false
   scan: false
 monitoring:

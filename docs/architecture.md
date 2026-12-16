@@ -78,6 +78,10 @@ hardware or a real build system — which, for packaging, it has not been.
 | ARP / NDP collectors | `internal/discovery/arp`, `ndp` | implemented | fixture tests |
 | DHCP lease collector | `internal/discovery/dhcp` | implemented | fixture tests |
 | LLDP collector | `internal/discovery/lldp` | implemented, opt-in | parser tests; no multicast network tested |
+| Wireless and SSDP | `internal/discovery/wireless`, `ssdp` | opt-in | association and announcement fixtures |
+| Port traffic | `internal/monitoring`, `internal/database` | implemented | [counter windows and limits](traffic.md) |
+| Site reports | `cmd/lanory/agents.go`, `internal/api` | opt-in | [isolated snapshots](sites.md) |
+| Vendor exports | `internal/adapters/snapshot` | manual | [formats and API](adapters.md) |
 | mDNS collector | `internal/discovery/mdns` | implemented, opt-in | parser tests; no multicast network tested |
 | Device Identity Engine | `internal/device` | implemented | precedence + merge tests |
 | Topology builder | `internal/topology` | implemented | graph tests vs fixtures |
@@ -92,8 +96,8 @@ hardware or a real build system — which, for packaging, it has not been.
 | Generic router adapter | `internal/adapters/generic` | implemented | HTTP test server |
 | Xiaomi router adapter | `internal/adapters/xiaomi` | implemented | fake device; **no real hardware** |
 | Adapter registry | `internal/adapters/registry` | implemented | isolation tests |
-| OpenWrt package | `packaging/openwrt` | direct `.ipk`/`.apk` packages built and format-checked | OpenWrt SDK build, device installation and runtime are not verified; see `packaging/openwrt/README.md` |
-| LuCI companion | `packaging/openwrt/luci-app-lanory` | **built** | `make packages-luci`; ACL + menu.d verified, never rendered by a real LuCI |
+| OpenWrt package | `packaging/openwrt` | direct `.ipk`/`.apk` packages built and format-checked | isolated ARM64 apk and x86_64 opkg tests, SDK pending |
+| LuCI companion | `packaging/openwrt/luci-app-lanory` | **built** | `make packages-luci`; ACL + menu.d verified, live login test pending |
 | systemd unit | `packaging/linux` | unit checked in CI | service start and upgrade need a Linux host |
 | CI | `.github/workflows/ci.yml` | active | [baseline run](https://github.com/tzzs/lanory/actions/runs/48116072694), [acceptance matrix](acceptance.md) |
 
@@ -259,7 +263,7 @@ that:
 | WAL, `synchronous=NORMAL`, `wal_autocheckpoint=256` | fewer fsyncs per write; a power loss can lose the last transaction, never corrupt the database |
 | batch writes per discovery run (default 10 min) | one transaction per run instead of one per row |
 | evidence truncated at 4 KiB | raw `ip`/`bridge` output stays small |
-| retention pruning (`retention_days`, default 30) | scheduled for probe results, event and evidence deletion methods still need scheduling |
+| retention pruning (`retention_days`, default 30) | startup and scheduled pruning of probes, events and evidence, separate 24h traffic history |
 | no log file by default | `/var/log` is tmpfs on OpenWrt; a rotating file on flash wears it out |
 
 The database file plus its WAL is the only persistent state. Copying
@@ -300,7 +304,7 @@ to require breaking one, the design is wrong, not the invariant.
   is the queue for everything that must survive a restart.
 - **No Node/Python at runtime.** The frontend is built ahead of time and embedded.
 - **No cloud, no accounts, no telemetry.** There is no code path that opens an
-  outbound connection except a probe you configured, or an adapter you enabled.
+  outbound connection except a probe you configured, an adapter you enabled or a configured HTTPS agent hub.
 - **No writing to the router.** Not even a "convenience" DHCP reservation feature.
 
 ## Measured resource usage

@@ -7,8 +7,6 @@ import {
   MiniMap,
   useReactFlow,
   useNodesInitialized,
-  applyNodeChanges,
-  applyEdgeChanges,
   type Node,
   type Edge,
   type NodeMouseHandler,
@@ -22,6 +20,7 @@ import { t } from '@/i18n'
 import { useTopology, useSaveLayout, useCreateEdge, useMonitoring, useStartScan } from '@/hooks/useApi'
 import { useUIStore } from '@/stores/ui'
 import { Button, Card, Badge, Modal, Select, Input, EmptyState, ErrorState, Skeleton, Field } from '@/components/ui'
+import { SnapshotDialog } from './SnapshotDialog'
 import { LanoryNode } from '@/features/topology/LanoryNode'
 import { buildFlow, hideOffline, isDetailZoom, type TopologyNodeData, type TopologyEdgeData } from '@/features/topology/graph'
 import { AddDeviceForm } from '@/features/devices/AddDeviceForm'
@@ -38,7 +37,7 @@ const UNVERIFIED_THRESHOLD = 0.6
  *
  * `'system'` is resolved against the same media query `lib/theme.ts` uses to
  * put `dark` on the root element: React Flow's own `'system'` watches a
- * different class (`react-flow.dark`, driven by its own `colorMode` prop) than
+ * different class (`react-flow.dark`, driven by its CSS color scheme) than
  * the app's class-based dark mode, so letting React Flow resolve it would let
  * the two disagree. The store value alone is not enough either — a `'system'
  * mode in a browser set to light must render the light controls.
@@ -148,12 +147,12 @@ function TopologyCanvas() {
   }, [data, initialized, visible, fitView])
 
   const onNodesChange: OnNodesChange<Node<TopologyNodeData>> = useCallback((changes) => {
-    setNodes(current => applyNodeChanges(changes, current))
-    if (changes.some(c => c.type === 'position' && c.dragging)) setDirty(true)
+    setNodes(current => changes.applyTo(current))
+    if (changes.getByType('position').some(c => c.dragging)) setDirty(true)
   }, [])
 
   const onEdgesChange: OnEdgesChange<Edge<TopologyEdgeData>> = useCallback((changes) => {
-    setEdges(current => applyEdgeChanges(changes, current))
+    setEdges(current => changes.applyTo(current))
   }, [])
 
   // The zoom is tracked so the tier can be derived; the graph itself is only
@@ -241,6 +240,7 @@ function TopologyCanvas() {
     return (
       <div className="h-full p-6">
         <Card className="h-full">
+          <SnapshotDialog />
           <EmptyState
             title={t('topology.empty')}
             description={t('discovery.scan')}
@@ -279,6 +279,7 @@ function TopologyCanvas() {
               column (the canvas minus its p-4 gutter), so at 390px the buttons
               wrap onto more rows instead of running off screen. */}
           <div className="flex w-full max-w-full flex-wrap items-center gap-2">
+            <SnapshotDialog />
             <Button size="sm" onClick={onAutoLayout}>
               <LayoutGrid size={14} aria-hidden="true" />
               {t('topology.reset_layout')}
@@ -355,14 +356,14 @@ function TopologyCanvas() {
           nodesDraggable
           nodesConnectable={false}
           elementsSelectable
-          colorMode={colorMode}
+          className={colorMode}
           minZoom={0.2}
           maxZoom={2.5}
           proOptions={{ hideAttribution: true }}
           defaultEdgeOptions={{ type: 'smoothstep' }}
         >
           <Background gap={16} size={1} color="var(--border)" />
-          {/* React Flow only re-themes its own panels from `colorMode` (above),
+          {/* React Flow only re-themes its own panels from the theme class (above),
               and that palette is its own greys, not the app's tokens. The
               controls' icon colour comes from `currentColor`, so it inherits
               whatever the buttons' text colour is: the surface/border

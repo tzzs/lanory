@@ -292,7 +292,9 @@ func (s *Service) run(ctx context.Context, jobID string, req ScanRequest) {
 	job.InterfacesFound = countKind(summary.Results, ResultInterface)
 	s.mu.Unlock()
 
-	if s.reconciler != nil && len(summary.Results) > 0 {
+	// A successful empty link table can invalidate previously seen links.
+	refreshLinks := summary.Completed(model.CollectorBridgeFDB) || summary.Completed(model.CollectorWireless) || summary.Completed(model.CollectorLLDP)
+	if s.reconciler != nil && (len(summary.Results) > 0 || refreshLinks) {
 		stats, err := s.reconciler.Reconcile(ctx, summary)
 		if err != nil {
 			s.mu.Lock()

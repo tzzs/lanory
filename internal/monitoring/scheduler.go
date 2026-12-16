@@ -2,7 +2,9 @@ package monitoring
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -51,6 +53,7 @@ type Engine struct {
 	link struct {
 		mu       sync.Mutex
 		observer *LinkObserver
+		traffic  trafficSampler
 	}
 }
 
@@ -109,6 +112,10 @@ type Store interface {
 	SaveEvent(e *model.NetworkEvent) error
 	ListEvents(f database.EventFilter) ([]model.NetworkEvent, int, error)
 	DeleteOldProbeResults(olderThan time.Time) (int64, error)
+	DeleteOldEvents(olderThan time.Time) (int64, error)
+	DeleteOldEvidence(olderThan time.Time) (int64, error)
+	DeleteOldTraffic(olderThan time.Time) (int64, error)
+	SaveTraffic(points map[string]database.TrafficPoint) error
 }
 
 // EventFilter re-exports internal/database.EventFilter so callers can query the
@@ -502,15 +509,26 @@ func (e *Engine) linkRefreshLoop(ctx context.Context) {
 	e.observeLinks()
 }
 
-// observeLinks runs one interface observation through the engine's observer.
+// observeLinks is the scheduled path. An API status read must never advance
+// the traffic baseline or cause a traffic write.
 func (e *Engine) observeLinks() {
-	e.link.mu.Lock()
-	if e.link.observer == nil {
-		e.link.observer = NewLinkObserver(e.store, e.bus)
+	statuses, err := e.LinkStatus()
+	if e.store == nil || !e.cfg.Monitoring.Enabled {
+		return
 	}
-	observer := e.link.observer
+	e.link.mu.Lock()
+	if err != nil {
+		e.link.traffic = nil
+		e.link.mu.Unlock()
+		return
+	}
+	points := e.link.traffic.sample(statuses, e.cfg.InterfaceRefresh)
 	e.link.mu.Unlock()
-	_, _ = observer.Observe()
+	if len(points) > 0 {
+		if err := e.store.SaveTraffic(points); err != nil {
+			slog.Warn("could not save port traffic", "error", err)
+		}
+	}
 }
 
 // LinkStatus returns the current link health of every interface, computing a
@@ -525,7 +543,7 @@ func (e *Engine) LinkStatus() ([]LinkStatus, error) {
 	return observer.Observe()
 }
 
-// retentionLoop prunes probe results beyond the configured retention window.
+// retentionLoop also prunes on startup for hosts that restart frequently.
 func (e *Engine) retentionLoop(ctx context.Context) {
 	defer e.wg.Done()
 	every := e.cfg.RetentionCheck
@@ -535,32 +553,41 @@ func (e *Engine) retentionLoop(ctx context.Context) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
+		if err := e.Prune(ctx); err != nil {
+			slog.Warn("could not prune monitoring history", "error", err)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_ = e.Prune(ctx)
 		}
 	}
 }
 
-// Prune deletes probe results older than the retention window. Retention is best
-// effort: a failure is returned to the caller but never stops monitoring.
+// Prune applies the configured retention to history and evidence. Traffic is
+// always bounded to the largest chart window, even if other pruning is off.
 func (e *Engine) Prune(ctx context.Context) error {
 	if e.store == nil {
 		return nil
 	}
-	days := e.cfg.Database.RetentionDays
-	if days <= 0 {
-		return nil
-	}
-	if _, err := e.store.DeleteOldProbeResults(time.Now().UTC().AddDate(0, 0, -days)); err != nil {
+	now := time.Now().UTC()
+	var failures []error
+	prune := func(name string, cutoff time.Time, remove func(time.Time) (int64, error)) {
 		if ctx != nil && ctx.Err() != nil {
-			return nil
+			return
 		}
-		return fmt.Errorf("monitoring: prune probe results: %w", err)
+		if _, err := remove(cutoff); err != nil {
+			failures = append(failures, fmt.Errorf("monitoring: prune %s: %w", name, err))
+		}
 	}
-	return nil
+	prune("traffic", now.Add(-24*time.Hour), e.store.DeleteOldTraffic)
+	if days := e.cfg.Database.RetentionDays; days > 0 {
+		cutoff := now.AddDate(0, 0, -days)
+		prune("probe results", cutoff, e.store.DeleteOldProbeResults)
+		prune("events", cutoff, e.store.DeleteOldEvents)
+		prune("evidence", cutoff, e.store.DeleteOldEvidence)
+	}
+	return errors.Join(failures...)
 }
 
 // RunNow executes a probe immediately. It is the implementation behind

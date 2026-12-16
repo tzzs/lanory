@@ -627,3 +627,26 @@ func TestServiceDefaultsWithoutConfig(t *testing.T) {
 		t.Errorf("interval = %q", st.Interval)
 	}
 }
+
+func TestEmptyAssociationSnapshotStillReconciles(t *testing.T) {
+	for _, name := range []string{model.CollectorBridgeFDB, model.CollectorWireless, model.CollectorLLDP} {
+		cfg := serviceConfig(true)
+		cfg.Collectors.Wireless = true
+		cfg.Collectors.LLDP = true
+		s := NewService(cfg, nil)
+		s.Registry().Register(newServiceFake(name, true, 0))
+		rec := &fakeReconciler{}
+		s.WithReconciler(rec)
+		job, err := s.Scan(t.Context(), ScanRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitForJob(t, s, job.ID)
+		rec.mu.Lock()
+		calls := rec.calls
+		rec.mu.Unlock()
+		if calls != 1 {
+			t.Errorf("empty %s snapshot must reconcile, got %d calls", name, calls)
+		}
+	}
+}

@@ -51,11 +51,12 @@ func TestProbeReturnsEmptyWithoutError(t *testing.T) {
 	ln.Close()
 
 	a := newAdapter(t, adapters.Config{
-		ID:      "generic:test",
-		Vendor:  "generic",
-		Address: "127.0.0.1",
-		Port:    port,
-		Timeout: 200 * time.Millisecond,
+		ID:         "generic:test",
+		Vendor:     "generic",
+		Address:    "127.0.0.1",
+		Port:       port,
+		Credential: adapters.NewCredential(adapters.CredentialToken, "", "example"),
+		Timeout:    200 * time.Millisecond,
 	}, nil)
 
 	results, err := a.Probe(context.Background())
@@ -94,11 +95,12 @@ func TestProbeReportsReachableEndpoint(t *testing.T) {
 	defer srv.Close()
 
 	a := newAdapter(t, adapters.Config{
-		ID:      "generic:test",
-		Vendor:  "generic",
-		Address: "127.0.0.1",
-		Port:    1, // overridden by the dialer
-		Timeout: time.Second,
+		ID:         "generic:test",
+		Vendor:     "generic",
+		Address:    "127.0.0.1",
+		Port:       1, // overridden by the dialer
+		Credential: adapters.NewCredential(adapters.CredentialToken, "", "example"),
+		Timeout:    time.Second,
 	}, srv)
 
 	results, err := a.Probe(context.Background())
@@ -148,6 +150,9 @@ func TestNoCredentialMeansNoCredentialAttempt(t *testing.T) {
 
 	if _, err := a.Probe(context.Background()); err != nil {
 		t.Fatalf("Probe: %v", err)
+	}
+	if a.Status().Requests != 0 {
+		t.Error("request made without a configured credential")
 	}
 	if sawAuth.Load() {
 		t.Error("the adapter sent an Authorization header without a configured credential")

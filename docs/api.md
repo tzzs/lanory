@@ -290,7 +290,7 @@ address is a `400` with `details.target`.
 `PATCH /api/v1/settings` body `{"discovery.enabled": true, "monitoring.interval": "60s"}` → `200` `{"settings": {...}}`
 
 PATCH only changed values. Discovery and monitoring schedules, automatic probe
-defaults, topology options and probe history retention are validated before a
+defaults, topology options and probe, event and evidence retention are validated before a
 single transaction. They take effect on restart. Existing probe targets keep
 their own parameters. Intervals accept whole seconds from 5s to 24h, timeouts
 from 1s to 60s. Authentication, logging, Demo Mode and runtime statistics are
@@ -389,3 +389,28 @@ Two things a client must do regardless:
 Events are in-memory only. They are not persisted and not replayed across a
 restart; the `seq` counter starts again at 1, so a client that reconnects to a
 restarted server must discard its stored `seq`.
+
+## Topology exchange, adapters and traffic (0.2)
+
+The usual bearer and mutation CSRF rules apply. See [sites](sites.md) for
+environment configuration. Agent keys cannot authenticate as administrators.
+
+| Method and route under /api/v1 | Contract |
+| --- | --- |
+| GET /topology/export | Local `lanory.topology/v1` snapshot |
+| POST /topology/import | Validate a snapshot and return the preview without persisting it. Invalid data yields 400 |
+| PUT /topology/agents/{name} | Replace this site's report. Requires the dedicated site bearer and CSRF header. Live reports only. Returns 204 |
+| GET /topology/agents | Array of `{name,received_at}` from the hub. Empty in demo or with authentication disabled |
+| GET /topology/agents/{name} | Last snapshot for this name, or 404 |
+| DELETE /topology/agents/{name} | Forget this report, 204. Does not revoke a key |
+| GET /adapters | Vendors and latest in-memory reports |
+| POST /adapters/read | One bounded manual read. [Adapter contract and formats](adapters.md) |
+| DELETE /adapters/{vendor} | Forget one report, 204 |
+| GET /monitoring/traffic?interface=eth2&range=1h | [Traffic history](traffic.md), 1h, 6h or 24h, in bits per second |
+
+Site administration and adapter reads require the explicit administrator bearer,
+even inside a trusted LAN. A snapshot contains `format`, `generated_at`, `demo`,
+`nodes` (id, name, optional address, state) and `edges` (source, target, kind,
+evidence, confidence, status, unverified, optional source_port and target_port,
+observed_at). The limit is 1 MiB, 2048 unique nodes and 4096 links. A link must
+reference distinct existing endpoints. Remote data never enters local discovery.

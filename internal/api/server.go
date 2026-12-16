@@ -38,7 +38,7 @@ import (
 // Version is the Lanory release reported by /api/v1/health.
 //
 // It is overridden at build time with -ldflags "-X main.version=...".
-var Version = "0.1.0"
+var Version = "0.2.0"
 
 // apiPrefix is the base path of every documented route. When
 // ServerConfig.BasePath is set, routes are additionally mounted under it so a
@@ -80,7 +80,9 @@ type App struct {
 	ssrf *SSRFGuard
 
 	// topo builds the topology graph.
-	topo TopologyProvider
+	topo      TopologyProvider
+	adapters  AdapterProvider
+	agentKeys map[string]string
 	// discovery runs and reports discovery jobs.
 	discovery DiscoveryProvider
 	// monitoring runs and reports probes.
@@ -118,6 +120,8 @@ type App struct {
 type Options struct {
 	// Config is the loaded configuration. Required.
 	Config *config.Config
+	// AgentKeys grants named agents write-only access to their own snapshot.
+	AgentKeys map[string]string
 	// Store is the persistence layer. Required.
 	Store *database.Store
 	// Bus carries realtime events. When nil, SSE returns no events (but the
@@ -146,6 +150,7 @@ func New(opts Options) (*App, error) {
 
 	a := &App{
 		cfg:       opts.Config,
+		agentKeys: opts.AgentKeys,
 		store:     opts.Store,
 		bus:       opts.Bus,
 		platform:  opts.Platform,
@@ -384,8 +389,8 @@ func (a *App) routes() http.Handler {
 	base := strings.TrimSuffix(a.cfg.Server.BasePath, "/")
 	if base != "" {
 		// Mount the API under the configured reverse-proxy prefix.
-		root.Handle(base+"/api/v1", apiHandler)
-		root.Handle(base+"/api/v1/", apiHandler)
+		root.Handle(base+"/api/v1", http.StripPrefix(base, apiHandler))
+		root.Handle(base+"/api/v1/", http.StripPrefix(base, apiHandler))
 		root.Handle(base, a.assets.Handler())
 		root.Handle(base+"/", http.StripPrefix(base, a.assets.Handler()))
 	} else {
@@ -393,14 +398,6 @@ func (a *App) routes() http.Handler {
 		root.Handle("/api/v1/", apiHandler)
 		root.Handle("/", a.assets.Handler())
 	}
-
-	var h http.Handler = root
-	h = recoverPanic(h)
-	h = securityHeaders(base, h)
-	h = requestLogger(h)
-	h = requestTimeout(defaultRequestTimeout, isStreamRequest)(h)
-	h = limitBody(h)
-	h = a.limiter.middleware(h)
 
 	auth := authConfig{
 		// enabled and token are read through methods so a token supplied after
@@ -412,7 +409,19 @@ func (a *App) routes() http.Handler {
 		basePath:    strings.TrimSuffix(a.cfg.Server.BasePath, "/"),
 		token:       a.AuthToken,
 	}
-	h = auth.middleware(h)
+	// Agent keys never enter the application authentication path. Only this
+	// exact method and route can use one, under the same limits and CSRF guard.
+	protected := http.NewServeMux()
+	protected.HandleFunc("PUT "+base+"/api/v1/topology/agents/{name}", a.receiveSnapshot)
+	protected.Handle("/", auth.middleware(root))
+	var h http.Handler = protected
+	h = recoverPanic(h)
+	h = securityHeaders(base, h)
+	h = requestLogger(h)
+	h = requestTimeout(defaultRequestTimeout, isStreamRequest)(h)
+	h = limitBody(h)
+	h = a.limiter.middleware(h)
+
 	h = csrfProtect(h)
 	return h
 }
@@ -496,6 +505,9 @@ func (s *statusCapture) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 // the documented methods on a path makes net/http answer anything else with
 // 405 plus an Allow header.
 func (a *App) registerAPIRoutes(mux *http.ServeMux) {
+	a.registerAdapterRoutes(mux)
+	a.registerSnapshotRoutes(mux)
+	mux.HandleFunc("GET /api/v1/monitoring/traffic", a.handleMonitoringTraffic)
 	// Health is the only unauthenticated route.
 	mux.HandleFunc("GET /api/v1/health", a.handleHealth)
 

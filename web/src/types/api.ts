@@ -55,7 +55,7 @@ export type EdgeStatus = 'link_up' | 'link_down' | 'reachable' | 'unreachable' |
 
 export type DiscoverySource =
   | 'openwrt' | 'uci' | 'ubus' | 'arp' | 'ndp' | 'dhcp' | 'bridge_fdb'
-  | 'lldp' | 'mdns' | 'ssdp' | 'snmp' | 'xiaomi' | 'scan' | 'manual'
+  | 'wireless' | 'lldp' | 'mdns' | 'ssdp' | 'snmp' | 'xiaomi' | 'scan' | 'manual'
   | 'platform' | 'demo'
 
 export type IdentityType = 'mac' | 'dhcp_client_id' | 'hostname' | 'vendor' | 'fingerprint'

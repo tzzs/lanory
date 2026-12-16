@@ -55,8 +55,9 @@ Does not prove: wireless, the number of devices behind the port, whether the
 device is online, or which VLAN a frame belongs to (the FDB reports it, but a
 single-MAC-per-VLAN rule means it is not a device property).
 
-This is the only passive source that answers "which port?" — which is why it is
-the most important collector and the one with the most noise filtering.
+The FDB sees forwarding activity even when a peer never advertises itself.
+LLDP and a local AP association table can supply stronger evidence of
+direct attachment for specific neighbours.
 
 ### ARP and NDP — `internal/discovery/arp`, `internal/discovery/ndp`
 
@@ -100,15 +101,55 @@ error. Devices discovered only via FDB/ARP still show up.
 
 ### LLDP — `internal/discovery/lldp`
 
-`lldpctl -f json` or `lldpcli show neighbors`.
+The optional collector reads `lldpcli -f json show neighbors details` from an
+existing local `lldpd`. It does not configure or start the daemon. The parser
+accepts the [lldpcli JSON format](https://github.com/lldpd/lldpd/blob/master/tests/integration/test_lldpcli.py)
+with single and repeated interfaces.
 
-Proves: a peer *advertised itself* on this port, with a chassis id, port id and
-often a system name. This is the strongest passive evidence of a physical link,
-and it is the only way to see an unmanaged switch that runs LLDP.
+A valid unicast chassis MAC identifies the peer. Its advertised name, enabled
+capabilities and remote port ID accompany a `physical_link` on the **local**
+interface in the inventory. A chassis advertising only an enabled Bridge
+capability gets a switch type hint. A bridge can also be software, and a
+multifunction AP or router may advertise several capabilities. A missing or
+non-MAC chassis ID does not create an identity.
 
-Does not prove: anything when LLDP is not running on the peer — which is the case
-for most consumer hardware. Disabled by default, because it needs `lldpd` and
-multicast traffic.
+When exactly one switch is adjacent on a bridge port, the tree can group FDB
+clients on that port under the switch. Their stored relations still describe
+only where the local bridge observed their MACs. No downstream switch port or
+cable is inferred.
+
+### Wireless association — `internal/discovery/wireless`
+
+On OpenWrt, enable `collectors.wireless` to read `ubus list 'hostapd.*'` and
+`ubus call hostapd.<interface> get_clients`. The [hostapd ubus implementation](https://github.com/openwrt/openwrt/blob/main/package/network/services/hostapd/src/src/ap/ubus.c)
+reports station flags separately. A positive radio frequency and an explicit
+`assoc: true` for a unicast station MAC support a `wireless_assoc` relation to
+that local AP interface. Evidence includes frequency and, when available, signal
+strength. Authentication by itself is insufficient. A host without ubus skips
+this collector. A missing AP or unreadable table is reported at collection time.
+
+An association does not establish IP reachability. An AP behind a wired port
+has a separate station table that this collector cannot see. Both wireless
+and LLDP links need an inventoried local interface. A successful table read
+marks disappeared links from that source unverified. A failed or skipped
+collector leaves prior links intact.
+
+### SSDP — `internal/discovery/ssdp`
+
+Enable `collectors.ssdp` and select a local LAN using
+`collectors.ssdp_interface` (default `br-lan`). Each run listens to IPv4
+multicast `239.255.255.250:1900` for up to four seconds or 512 datagrams.
+The collector never sends a search or requests a description URL. It ignores
+other interfaces, off-subnet sources, self advertisements, search packets,
+withdrawals and datagrams over 8 KiB. Missing multicast support or a missing
+interface never causes a fallback to the default route.
+
+An `ssdp:alive` notification contributes its sender IP and advertised service
+or device type. Repeats within a run are coalesced. A sender can appear as
+an address-only device or supply evidence for an already known address.
+SSDP provides no MAC, port, physical link or monitoring status. Sparse
+advertisements may be missed between runs. Independent automatic monitoring
+can still probe discovered addresses when enabled.
 
 ### mDNS — `internal/discovery/mdns`
 
@@ -122,9 +163,8 @@ several times an hour, and some announce nothing. Disabled by default.
 
 ### Vendor adapters — `internal/adapters/*`
 
-See [below](#adapters-the-vendor-api-path). An adapter can prove things no passive
-source can, in particular **wireless association**: which SSID and band a client
-uses. That requires an authenticated API, which most routers do not have.
+See [below](#adapters-the-vendor-api-path). A remote AP may expose wireless
+associations, SSIDs and bands through its authenticated management API.
 
 ## The reference network
 
@@ -209,9 +249,8 @@ The FDB says "this MAC was learned on `eth1`". It does not say whether `eth1`
 leads to a cable, an unmanaged switch, or an access point with twelve clients.
 
 Lanory therefore **never emits `EdgeTypeWirelessAssoc` from FDB data**. Wireless
-association requires an explicit source (a wireless driver dump, an LLDP
-neighbour that says "port 3 is a bridge", or a vendor API that says
-`connection: wireless`). In the reference network, seven MACs on `eth1` is
+association requires explicit evidence from the AP, such as a local hostapd
+association table. A bridge capability in LLDP is insufficient. In the reference network, seven MACs on `eth1` is
 correctly reported as "seven devices behind this port", not "seven WiFi clients".
 
 ### A port with several MACs may hide an unmanaged switch or AP
@@ -272,8 +311,11 @@ must never be mistaken for a live scan, and the tests enforce the tagging.
 
 ## Adapters: the vendor API path
 
-An adapter is the only way to learn wireless associations. The contract
-(`internal/adapters`):
+Remote APs may expose their own association data. Use [Router adapters](adapters.md)
+to compare client exports and compatible HTTPS responses with the local
+inventory. A manual preview cannot change the live discovery graph. The
+adapter interface lives in `internal/adapters`:
+
 
 ```go
 type Adapter interface {
@@ -324,7 +366,9 @@ collectors:
   fdb: true
   lldp: false              # needs lldpd + multicast
   mdns: false              # noisy
-  ssdp: false
+  ssdp: false              # passive IPv4 announcements only
+  ssdp_interface: "br-lan"
+  wireless: false          # local OpenWrt hostapd via ubus
   snmp: false
   scan: false              # active probing of subnets
 ```
@@ -333,9 +377,11 @@ Environment overrides use the `LANORY_` prefix, e.g.
 `LANORY_DISCOVERY_INTERVAL=30m`. The Web UI writes a third layer into
 `app_settings`, which wins over both.
 
-Turning a collector off does not delete what it already discovered: the devices
-stay, marked as not re-verified, and the discovery status page shows the collector
-as disabled rather than failing.
+On OpenWrt, set the `lldp`, `wireless`, `ssdp` and `ssdp_interface` options
+under `config discovery 'discovery'` in `/etc/config/lanory` when generating
+YAML from UCI. All three collectors default to off. A manual scan request
+cannot enable them. Turning one off preserves previously observed devices and
+links, including their last observation times.
 
 ## Implementation status
 
@@ -346,10 +392,12 @@ as disabled rather than failing.
 | ARP | yes | fixture tests | — |
 | NDP | yes | fixture tests | IPv6 link-local kept as evidence |
 | DHCP leases | yes | fixture tests | missing file → `Supported() == false` |
-| LLDP | yes, opt-in | parser tests | no real LLDP network in CI |
+| LLDP | yes, opt-in | JSON replay and SQLite topology tests | no real LLDP network in CI |
+| local wireless | yes, opt-in | ubus replay and SQLite topology tests | no real AP in CI |
 | mDNS | yes, opt-in | parser tests | no real multicast network in CI |
-| SSDP | not implemented | — | config flag reserved |
-| SNMP | not implemented | — | config flag reserved |
+| SSDP | yes, opt-in | datagram replay and SQLite evidence tests | no real multicast network in CI |
+| SNMP | BRIDGE-MIB exports | simulated rows and HTTPS | native polling remains reserved |
+| TP-Link / ASUS / Huawei | CSV / TSV exports | simulated rows and HTTPS | optional Lanory export endpoint |
 | active scan | partial | unit tests | not the recommended mode |
 | generic adapter | yes | HTTP test server | claims no client capability |
 | Xiaomi adapter | yes | fake device | **not tested against hardware** |

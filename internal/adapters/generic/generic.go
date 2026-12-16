@@ -32,11 +32,6 @@ import (
 // Name is the stable adapter name.
 const Name = "generic"
 
-// DefaultPorts are the management ports probed in order. They are all plain HTTP
-// or HTTPS on standard ports; a router that answers on none of them is treated
-// as having no management interface, not as an error.
-var DefaultPorts = []int{80, 443}
-
 // Adapter is the generic router adapter.
 type Adapter struct {
 	cfg adapters.Config
@@ -45,8 +40,9 @@ type Adapter struct {
 	// dialer lets a test substitute a fake device without touching the network.
 	dialer func(ctx context.Context, network, addr string) (net.Conn, error)
 
-	mu     sync.Mutex
-	status adapters.Status
+	probeMu sync.Mutex
+	mu      sync.Mutex
+	status  adapters.Status
 	// requests counts HTTP requests made since construction. Tests assert it
 	// stays zero when no credential is configured.
 	requests int
@@ -67,28 +63,16 @@ func New(cfg adapters.Config) (adapters.Adapter, error) {
 	}
 	a.http_ = &http.Client{
 		Timeout: cfg.Timeout,
-		// Redirects are followed at most once: a router that redirects to a
-		// login page is enough to prove it exists.
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 1 {
-				return http.ErrUseLastResponse
-			}
-			return nil
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
 		},
 		Transport: &http.Transport{
-			DialContext:           func(ctx context.Context, network, addr string) (net.Conn, error) { return a.dialer(ctx, network, addr) },
-			DisableKeepAlives:     true,
-			ResponseHeaderTimeout: cfg.Timeout,
-			TLSHandshakeTimeout:   cfg.Timeout,
-			// The adapter talks to private LAN addresses, which never have a
-			// certificate matching a public name. Chain verification is
-			// therefore delegated to TLSConfig below; the adapter still never
-			// sends a secret over a plain connection unless the user allowed it.
-			TLSClientConfig: &tls.Config{
-				// Router certificates are self signed and scoped to the LAN.
-				InsecureSkipVerify: true, //nolint:gosec // self signed LAN certificate
-				MinVersion:         tls.VersionTLS12,
-			},
+			DialContext:            func(ctx context.Context, network, addr string) (net.Conn, error) { return a.dialer(ctx, network, addr) },
+			DisableKeepAlives:      true,
+			MaxResponseHeaderBytes: 16384,
+			ResponseHeaderTimeout:  cfg.Timeout,
+			TLSHandshakeTimeout:    cfg.Timeout,
+			TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
 		},
 	}
 	a.status = adapters.Status{
@@ -131,11 +115,13 @@ func (a *Adapter) Status() adapters.Status {
 
 // Probe implements adapters.Adapter.
 //
-// It performs at most one request per candidate port and never authenticates
+// It performs at most one HEAD request and never authenticates
 // unless a credential is configured. A device that answers is reported as a
 // node; a device that does not is reported with a reason and produces an empty
 // result set with a nil error.
 func (a *Adapter) Probe(ctx context.Context) ([]discovery.Result, error) {
+	a.probeMu.Lock()
+	defer a.probeMu.Unlock()
 	start := time.Now()
 	a.mu.Lock()
 	a.requests = 0
@@ -149,57 +135,41 @@ func (a *Adapter) Probe(ctx context.Context) ([]discovery.Result, error) {
 		CheckedAt:     start.UTC(),
 	}
 
+	if !a.cfg.Credential.Configured() {
+		a.finish(status, start, "no credentials configured, falling back to "+adapters.FallbackPassive, nil)
+		return nil, nil
+	}
 	host := a.cfg.TargetHost()
 	if host == "" {
 		a.finish(status, start, "no management address configured", errors.New("generic adapter: empty address"))
 		return nil, errors.New("generic adapter: empty management address")
 	}
 
-	ports := DefaultPorts
-	if a.cfg.Port > 0 {
-		ports = []int{a.cfg.Port}
-	}
-
-	var (
-		lastErr  error
-		answered bool
-		scheme   string
-	)
-	for _, port := range ports {
-		for _, s := range a.schemes(port) {
-			url := fmt.Sprintf("%s://%s/", s, net.JoinHostPort(host, fmt.Sprint(port)))
-			reachable, err := a.head(ctx, url)
-			if reachable {
-				answered = true
-				scheme = s
-				break
-			}
-			if err != nil {
-				lastErr = err
-			}
-		}
-		if answered {
-			break
+	port := a.cfg.Port
+	if port == 0 {
+		if isLoopback(host) {
+			port = 80
+		} else {
+			port = 443
 		}
 	}
-
-	durationMS := int(time.Since(start).Milliseconds())
-	status.DurationMS = durationMS
-
-	if !answered {
-		// Not an error: a router with no management interface is the expected
-		// case, and the passive collectors already cover it.
-		reason := "management endpoint did not answer"
-		if lastErr != nil {
-			reason = "management endpoint unreachable: " + sanitizeErr(lastErr)
-		}
-		status.Reachable = false
-		status.Reason = reason + "; falling back to " + adapters.FallbackPassive
-		a.finish(status, start, status.Reason, nil)
+	scheme := "https"
+	if port != 443 && (a.cfg.AllowInsecure || isLoopback(host)) {
+		scheme = "http"
+	}
+	url := fmt.Sprintf("%s://%s/", scheme, net.JoinHostPort(host, fmt.Sprint(port)))
+	code, err := a.head(ctx, url)
+	if err != nil {
+		a.finish(status, start, "management endpoint unreachable, falling back to "+adapters.FallbackPassive, nil)
 		return nil, nil
 	}
 
 	status.Reachable = true
+	if code == http.StatusUnauthorized || code == http.StatusForbidden {
+		status.Rejected = true
+		a.finish(status, start, "management endpoint rejected the configured credential", nil)
+		return nil, nil
+	}
 	status.Reason = "management endpoint answered over " + strings.ToUpper(scheme)
 	// The generic adapter cannot verify identity, so it does not claim any
 	// capability it cannot prove. CapModel stays claimed, never detected.
@@ -214,7 +184,7 @@ func (a *Adapter) Probe(ctx context.Context) ([]discovery.Result, error) {
 			Attributes: map[string]string{
 				"adapter":        Name,
 				"adapter_id":     a.cfg.ID,
-				"management_url": scheme + "://" + net.JoinHostPort(host, fmt.Sprint(portOf(a.cfg, scheme))),
+				"management_url": strings.TrimSuffix(url, "/"),
 				"reachable":      "true",
 				"capabilities":   strings.Join(a.Status().Detected.Strings(), ","),
 			},
@@ -232,24 +202,11 @@ func (a *Adapter) Probe(ctx context.Context) ([]discovery.Result, error) {
 	return results, nil
 }
 
-// schemes returns the URL schemes to try, HTTPS first. An insecure (plain HTTP)
-// attempt is skipped when a secret is configured and the target is not
-// loopback, because that would put the credential on the wire in clear text.
-func (a *Adapter) schemes(port int) []string {
-	if a.cfg.Credential.Configured() && !isLoopback(a.cfg.TargetHost()) {
-		return []string{"https"}
-	}
-	if port == 443 {
-		return []string{"https"}
-	}
-	return []string{"http", "https"}
-}
-
 // head issues one HEAD request and reports whether anything answered.
 //
 // A response of any status counts as "answered": a 401 or a 302 to a login page
 // proves the device is there. Only a transport error counts as unreachable.
-func (a *Adapter) head(ctx context.Context, url string) (bool, error) {
+func (a *Adapter) head(ctx context.Context, url string) (int, error) {
 	a.mu.Lock()
 	a.requests++
 	a.mu.Unlock()
@@ -259,7 +216,7 @@ func (a *Adapter) head(ctx context.Context, url string) (bool, error) {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	req.Header.Set("User-Agent", "Lanory/0.1 (+https://github.com/lanory/lanory)")
 	req.Header.Set("Accept", "text/html,application/json;q=0.9,*/*;q=0.8")
@@ -276,10 +233,10 @@ func (a *Adapter) head(ctx context.Context, url string) (bool, error) {
 
 	resp, err := a.http_.Do(req)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	defer resp.Body.Close()
-	return true, nil
+	return resp.StatusCode, nil
 }
 
 // finish stores the status.
@@ -301,17 +258,6 @@ func (a *Adapter) finish(s adapters.Status, start time.Time, reason string, err 
 	a.mu.Unlock()
 }
 
-// portOf returns the port used for a scheme, for display only.
-func portOf(c adapters.Config, scheme string) int {
-	if c.Port > 0 {
-		return c.Port
-	}
-	if scheme == "https" {
-		return 443
-	}
-	return 80
-}
-
 // isLoopback reports whether host is a loopback address.
 func isLoopback(host string) bool {
 	if host == "localhost" {
@@ -322,19 +268,4 @@ func isLoopback(host string) bool {
 		return false
 	}
 	return ip.IsLoopback()
-}
-
-// sanitizeErr strips the URL from a transport error so a log line cannot carry
-// a token that a caller put in the query string. The error text is preserved.
-func sanitizeErr(err error) string {
-	if err == nil {
-		return ""
-	}
-	msg := err.Error()
-	if i := strings.Index(msg, "://"); i >= 0 {
-		if j := strings.Index(msg[i:], " "); j > 0 {
-			return msg[:i] + "[url]" + msg[i+j:]
-		}
-	}
-	return msg
 }

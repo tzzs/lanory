@@ -109,7 +109,7 @@ export function useCollectors() {
   return useQuery({ queryKey: queryKeys.collectors, queryFn: api.discoveryCollectors, staleTime: 60_000 })
 }
 
-export function useEvents(params: { type?: string; device_id?: string; since?: string; limit?: number } = {}) {
+export function useEvents(params: { type?: string; device_id?: string; since?: string; query?: string; limit?: number; offset?: number } = {}) {
   return useQuery({
     queryKey: queryKeys.events(params),
     queryFn: () => api.events(params),

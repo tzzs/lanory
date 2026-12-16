@@ -121,8 +121,8 @@ func TestCollectNeighbours(t *testing.T) {
 		case r.Link != nil:
 			links = append(links, &discoveryLink{
 				iface:      r.Link.Interface,
-				port:       r.Link.Port,
-				localMAC:   r.Link.LocalMAC,
+				port:       r.Link.Extra["port_id"],
+				remoteMAC:  r.Link.RemoteMAC,
 				linkType:   r.Link.LinkType,
 				confidence: r.Link.Confidence,
 				systemName: r.Link.Extra["system_name"],
@@ -145,8 +145,8 @@ func TestCollectNeighbours(t *testing.T) {
 	if xiaomi.iface != "eth1" {
 		t.Fatalf("first link interface = %q", xiaomi.iface)
 	}
-	if xiaomi.localMAC != "b0:1b:cd:a2:33:11" {
-		t.Errorf("chassis mac = %q", xiaomi.localMAC)
+	if xiaomi.remoteMAC != "b0:1b:cd:a2:33:11" {
+		t.Errorf("chassis mac = %q", xiaomi.remoteMAC)
 	}
 	if xiaomi.port != "wan" {
 		t.Errorf("port = %q", xiaomi.port)
@@ -210,8 +210,8 @@ func TestMalformedJSON(t *testing.T) {
 	c := NewWithPath(writeTemp(t, "{not json"))
 	c.now = time.Now
 	results, err := c.Collect(context.Background())
-	if err != nil {
-		t.Fatalf("malformed JSON must not fail the collector: %v", err)
+	if err == nil {
+		t.Fatal("malformed LLDP data must not invalidate previously observed links")
 	}
 	if len(results) != 0 {
 		t.Fatalf("expected no results, got %d", len(results))
@@ -222,8 +222,8 @@ func TestEmptyInput(t *testing.T) {
 	c := NewWithPath(writeTemp(t, ""))
 	c.now = time.Now
 	results, err := c.Collect(context.Background())
-	if err != nil {
-		t.Fatalf("Collect: %v", err)
+	if err == nil {
+		t.Fatal("empty command output must not invalidate previously observed links")
 	}
 	if len(results) != 0 {
 		t.Fatalf("expected no results, got %d", len(results))
@@ -243,7 +243,7 @@ func TestNameAndCapabilities(t *testing.T) {
 type discoveryLink struct {
 	iface      string
 	port       string
-	localMAC   string
+	remoteMAC  string
 	linkType   model.EdgeType
 	confidence float64
 	systemName string

@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { t, translateReason } from '@/i18n'
+import { t } from '@/i18n'
 import { useEvents } from '@/hooks/useApi'
 import { Card, Button, Select, Input, Badge, Skeleton, EmptyState, ErrorState, Table, THead, TBody, TR, TH, TD, PageHeader } from '@/components/ui'
 import { formatRelativeTime, formatTimestamp } from '@/lib/devices'
-import { eventTransition } from '@/lib/events'
+import { eventChange, eventLabel, eventMessage } from '@/lib/events'
 import type { EventType } from '@/types/api'
 
 const EVENT_TYPES: EventType[] = [
@@ -12,6 +12,7 @@ const EVENT_TYPES: EventType[] = [
   'device.offline',
   'device.discovered',
   'device.removed',
+  'device.updated',
   'device.ip_changed',
   'device.mac_changed',
   'link.up',
@@ -29,20 +30,21 @@ const PAGE_SIZE = 100
 
 export function EventsPage() {
   const [type, setType] = useState('')
-  const [deviceId, setDeviceId] = useState('')
   const [since, setSince] = useState('')
-  const [query, setQuery] = useState('')
-  const [limit, setLimit] = useState(PAGE_SIZE)
+  const [filters, setFilters] = useState({ query: '', deviceId: '' })
+  const [offset, setOffset] = useState(0)
 
-  const { data, isLoading, isError, error, refetch } = useEvents({
+  const { data, isLoading, isError, error, refetch, isPlaceholderData } = useEvents({
     type: type || undefined,
-    device_id: deviceId || undefined,
-    since: since || undefined,
-    limit,
+    device_id: filters.deviceId || undefined,
+    query: filters.query || undefined,
+    since: since ? new Date(since).toISOString() : undefined,
+    limit: PAGE_SIZE,
+    offset,
   })
 
   const total = data?.total ?? 0
-  const hasMore = total > (data?.events.length ?? 0)
+  const last = offset + (data?.events.length ?? 0)
 
   return (
     <div className="space-y-4 p-6">
@@ -57,11 +59,16 @@ export function EventsPage() {
       />
 
       <Card className="p-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
+          event.preventDefault()
+          const fields = new FormData(event.currentTarget)
+          setFilters({ query: String(fields.get('query') ?? '').trim(), deviceId: String(fields.get('device') ?? '').trim() })
+          setOffset(0)
+        }}>
           <Select
             className="w-auto min-w-[150px]"
             value={type}
-            onChange={(e) => setType(e.target.value)}
+            onChange={(e) => { setType(e.target.value); setOffset(0) }}
             aria-label={t('events.filter_type')}
           >
             <option value="">{t('events.filter_type')}</option>
@@ -74,32 +81,31 @@ export function EventsPage() {
 
           <Input
             className="w-auto min-w-[200px]"
-            placeholder={t('events.filter_device')}
-            value={deviceId}
-            onChange={(e) => setDeviceId(e.target.value)}
-            aria-label={t('events.filter_device')}
+            placeholder={t('events.device_id')}
+            name="device"
+            aria-label={t('events.device_id')}
           />
 
           <Input
             className="w-auto min-w-[180px]"
             type="datetime-local"
             value={since}
-            onChange={(e) => setSince(e.target.value ? new Date(e.target.value).toISOString() : '')}
+            onChange={(e) => { setSince(e.target.value); setOffset(0) }}
             aria-label={t('events.filter_since')}
           />
 
           <Input
             className="min-w-[200px] flex-1"
-            placeholder={t('app.search')}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            aria-label={t('app.search')}
+            placeholder={t('events.search_records')}
+            name="query"
+            aria-label={t('events.search_records')}
           />
-        </div>
+          <Button type="submit">{t('app.search')}</Button>
+        </form>
       </Card>
 
       <Card className="overflow-hidden">
-        {isLoading ? (
+        {isLoading || isPlaceholderData ? (
           <div className="space-y-2 p-4">
             {Array.from({ length: 10 }).map((_, i) => (
               <Skeleton key={i} className="h-9" />
@@ -116,7 +122,9 @@ export function EventsPage() {
             }
           />
         ) : !data || data.events.length === 0 ? (
-          <EmptyState title={t('events.empty')} description={t('events.subtitle')} />
+          <EmptyState title={t('events.empty')} action={offset > 0 ? (
+            <Button size="sm" onClick={() => setOffset(offset - PAGE_SIZE)}>{t('events.prev')}</Button>
+          ) : undefined} />
         ) : (
           <>
             <Table>
@@ -135,7 +143,7 @@ export function EventsPage() {
                       {formatRelativeTime(event.timestamp)}
                     </TD>
                     <TD>
-                      <Badge>{t(`event.${event.event_type}`)}</Badge>
+                      <Badge>{eventLabel(event)}</Badge>
                     </TD>
                     <TD className="text-xs">
                       {event.device_id ? (
@@ -147,10 +155,10 @@ export function EventsPage() {
                       )}
                     </TD>
                     <TD className="text-xs">
-                      {translateReason(event.reason_code, event.message || '—')}
+                      {eventMessage(event)}
                       {event.old_value && event.new_value ? (
                         <span className="ml-1.5 font-mono text-muted">
-                          {eventTransition(event.event_type, event.old_value, event.new_value)}
+                          {eventChange(event)}
                         </span>
                       ) : null}
                     </TD>
@@ -159,11 +167,11 @@ export function EventsPage() {
               </TBody>
             </Table>
 
-            {hasMore ? (
-              <div className="flex justify-center border-t border-border p-3">
-                <Button size="sm" variant="ghost" onClick={() => setLimit(limit + PAGE_SIZE)}>
-                  {t('overview.view_all')} ({limit + PAGE_SIZE})
-                </Button>
+            {offset > 0 || total > last ? (
+              <div className="flex flex-wrap items-center justify-center gap-2 border-t border-border p-3">
+                <Button size="sm" disabled={offset === 0} onClick={() => setOffset(offset - PAGE_SIZE)}>{t('events.prev')}</Button>
+                <span className="text-xs text-muted">{t('events.page', { first: offset + 1, last, count: total })}</span>
+                <Button size="sm" disabled={last >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>{t('events.next')}</Button>
               </div>
             ) : null}
           </>

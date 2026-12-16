@@ -22,6 +22,7 @@ import {
 } from '@/components/ui'
 import { formatLatency, formatPercent, formatSpeed, formatBytes, formatRelativeTime } from '@/lib/devices'
 import type { InterfaceStatus, ProbeStatus } from '@/types/api'
+import { TrafficPanel } from './TrafficPanel'
 
 /* -------------------------------------------------------------------------- */
 /* Interface card                                                             */
@@ -29,22 +30,25 @@ import type { InterfaceStatus, ProbeStatus } from '@/types/api'
 
 function InterfaceCard({ status }: { status: InterfaceStatus }) {
   const iface = status.interface
+  const unknown = status.status === 'unverified'
   const up = iface.carrier && iface.oper_state !== 'down' && iface.oper_state !== 'no-carrier'
 
   return (
     <Card className="p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <StatusDot state={up ? 'online' : 'offline'} />
+          <StatusDot state={unknown ? 'unknown' : up ? 'online' : 'offline'} />
           <div>
             <p className="font-mono text-sm font-medium text-fg">{iface.name}</p>
             <p className="text-[11px] text-muted">
-              {status.role === 'wan' ? 'WAN' : 'LAN'}
-              {iface.type === 'bridge' ? ` · ${t('type.switch')}` : ''}
+              {t(`role.${status.role || 'unknown'}`)}
+              {iface.type === 'bridge' ? ` · ${t('traffic.bridge')}` : ''}
             </p>
           </div>
         </div>
-        <Badge tone={up ? 'success' : 'danger'}>{up ? t('interface.up') : t('interface.no_carrier')}</Badge>
+        <Badge tone={unknown ? 'neutral' : up ? 'success' : 'danger'}>
+          {unknown ? t('topology.unverified') : up ? t('interface.up') : t('interface.no_carrier')}
+        </Badge>
       </div>
 
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
@@ -203,16 +207,18 @@ export function MonitoringPage() {
         <SectionHeader title={t('monitoring.lan_wan')} className="mb-2" />
         {data.interfaces.length === 0 ? (
           <Card>
-            <EmptyState title={t('overview.no_devices')} />
+            <EmptyState title={t('traffic.no_ports')} />
           </Card>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {data.interfaces.map((status) => (
-              <InterfaceCard key={status.interface.id} status={status} />
+              <InterfaceCard key={status.interface.id || status.interface.name} status={status} />
             ))}
           </div>
         )}
       </section>
+
+      {data.interfaces.length > 0 ? <TrafficPanel interfaces={data.interfaces} /> : null}
 
       {/* probes */}
       <section>

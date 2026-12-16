@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { X } from 'lucide-react'
 import { t, translateReason } from '@/i18n'
+import { eventChange, eventMessage } from '@/lib/events'
 import { useUIStore } from '@/stores/ui'
 import {
   useDevices,
@@ -406,7 +407,8 @@ export function DeviceDetailPanel({ onClose }: { onClose: () => void }) {
               {(historyExpanded ? events : events.slice(0, 3)).map((event) => (
                 <li key={event.id} className="text-xs">
                   <span className="text-muted">{formatRelativeTime(event.timestamp)}</span>{' '}
-                  <span className="text-fg break-words">{event.message || t(`event.${event.event_type}`)}</span>
+                  <span className="text-fg break-words">{eventMessage(event)}</span>{' '}
+                  <span className="text-muted break-words">{eventChange(event)}</span>
                 </li>
               ))}
             </ul>

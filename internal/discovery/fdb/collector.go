@@ -163,7 +163,10 @@ func (c *Collector) Collect(ctx context.Context) ([]discovery.Result, error) {
 	// station behind the port.
 	localMACs := c.localInterfaceMACs()
 
-	var out []discovery.Result
+	if entries == nil {
+		return nil, nil
+	}
+	out := discovery.EmptyResults()
 	for _, e := range entries {
 		// Resolve the bridge: the "master" field when present, else the device
 		// itself when it is a bridge.
@@ -207,20 +210,21 @@ func (c *Collector) readFDB(ctx context.Context) ([]parsers.FDBEntry, error) {
 		if err != nil {
 			return nil, fmt.Errorf("fdb: read %s: %w", c.fdbPath, err)
 		}
-		if !ok || len(data) == 0 {
-			// A missing or empty file is a valid "no data" outcome: a router
-			// with no bridges, or one that has not written the dump yet.
-			return nil, nil //nolint:nilerr // missing source, not a failure
+		if !ok {
+			return nil, nil
 		}
 		entries, perr := parsers.ParseBridgeFDB(data)
 		if perr != nil {
 			if errors.Is(perr, parsers.ErrEmptyInput) {
 				// An empty dump is a valid "no bridges, nothing learned"
 				// outcome, not a parse failure.
-				return nil, nil
+				return []parsers.FDBEntry{}, nil
 			}
 			return nil, fmt.Errorf("fdb: parse %s: %w", c.fdbPath, perr)
 		}
+		if len(entries) == 0 {
+			return nil, nil
+		} // Unrecognizable dump
 		return entries, nil
 	}
 
@@ -228,8 +232,14 @@ func (c *Collector) readFDB(ctx context.Context) ([]parsers.FDBEntry, error) {
 	// "master" and "self" markers that `ip fdb show` abbreviates.
 	if discovery.LookPath(cmdBridge) {
 		out, err := discovery.RunCommand(ctx, discovery.ExecConfig{Timeout: commandTimeout}, cmdBridge, "fdb", "show")
-		if err == nil && len(out) > 0 {
+		if err == nil {
+			if strings.TrimSpace(string(out)) == "" {
+				return []parsers.FDBEntry{}, nil
+			}
 			entries, perr := parsers.ParseBridgeFDB(out)
+			if perr == nil && len(entries) == 0 {
+				return nil, nil
+			}
 			if perr == nil {
 				return entries, nil
 			}
@@ -238,8 +248,14 @@ func (c *Collector) readFDB(ctx context.Context) ([]parsers.FDBEntry, error) {
 	}
 	if discovery.LookPath(cmdIP) {
 		out, err := discovery.RunCommand(ctx, discovery.ExecConfig{Timeout: commandTimeout}, cmdIP, "-br", "fdb", "show")
-		if err == nil && len(out) > 0 {
+		if err == nil {
+			if strings.TrimSpace(string(out)) == "" {
+				return []parsers.FDBEntry{}, nil
+			}
 			entries, perr := parsers.ParseBridgeFDB(out)
+			if perr == nil && len(entries) == 0 {
+				return nil, nil
+			}
 			if perr == nil {
 				return entries, nil
 			}
