@@ -163,7 +163,7 @@ else
 	fail "PKG_USE_MIPS16 must be 0 for a Go package"
 fi
 
-for dep in iproute2-ip-full bridge ubus libubox libjson-c; do
+for dep in ip-full ip-bridge ubus ca-bundle; do
 	if grep -q "+$dep" "$MK"; then
 		pass "declares dependency $dep"
 	else

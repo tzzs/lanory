@@ -4,51 +4,92 @@ on:
   workflow_dispatch:
     inputs:
       issue:
-        description: Reviewed open issue number with acceptance criteria
+        description: Reviewed open issue number, or 0 to check agent availability
         required: true
+        default: "0"
         type: string
       assign:
         description: Assign to Copilot and start a draft PR (uses Copilot quota)
         type: boolean
         default: false
+  issues:
+    types: [labeled]
 
 permissions:
   issues: read
 
 concurrency:
-  group: develop-${{ inputs.issue }}
+  group: develop-${{ inputs.issue || github.event.issue.number }}
   cancel-in-progress: false
+
+env:
+  ISSUE: ${{ inputs.issue || github.event.issue.number }}
+  LABELED: ${{ github.event_name == 'issues' }}
 
 jobs:
   inspect:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (github.event.label.name == 'lanory:develop' &&
+         github.actor == github.repository_owner &&
+         vars.LANORY_AUTO_DEVELOP == 'true'))
     runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.issue.outputs.revision }}
     steps:
-      - name: Require an open issue with a description and no existing agent
+      - name: Report assignable agents without spending quota
+        if: inputs.issue == '0'
         env:
           GH_TOKEN: ${{ github.token }}
-          ISSUE: ${{ inputs.issue }}
+          ASSIGN: ${{ inputs.assign }}
+        run: |
+          [[ "$ASSIGN" != true ]] || exit 1
+          # GraphQL variables are evaluated by GitHub.
+          # shellcheck disable=SC2016
+          gh api graphql -F owner="${GITHUB_REPOSITORY%/*}" -F name="${GITHUB_REPOSITORY#*/}" -f query='
+            query($owner: String!, $name: String!) {
+              repository(owner: $owner, name: $name) {
+                suggestedActors(first: 100, capabilities: [CAN_BE_ASSIGNED]) { nodes { login } }
+              }
+            }' --jq '.data.repository.suggestedActors.nodes | any(.login == "copilot-swe-agent[bot]" or .login == "Copilot")' > available
+          echo "Copilot appears in suggested assignees for the workflow token: $(cat available)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Require an approved open issue with no existing agent
+        if: env.ISSUE != '0'
+        id: issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_REVISION: ${{ github.event.issue.updated_at }}
         run: |
           [[ "$ISSUE" =~ ^[1-9][0-9]*$ ]] || exit 1
-          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" | jq -e '
-            .state == "open" and (has("pull_request") | not)
-            and ((.body // "") | test("\\S"))
-            and all(.assignees[]; .login != "copilot-swe-agent[bot]" and .login != "Copilot")
-          '
+          revision=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" | jq -er '
+            select(.state == "open" and (has("pull_request") | not)
+              and ((.body // "") | test("\\S"))
+              and all(.assignees[]; .login != "copilot-swe-agent[bot]" and .login != "Copilot")
+              and (env.LABELED != "true" or
+                (.updated_at == env.EVENT_REVISION and any(.labels[]; .name == "lanory:develop"))))
+            | .updated_at')
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
   assign:
-    if: inputs.assign
+    if: needs.inspect.outputs.revision != '' && (inputs.assign || github.event_name == 'issues')
     needs: inspect
     environment: development-agent
     runs-on: ubuntu-latest
     permissions: {}
     steps:
       # No checkout, issue text, or third-party action runs with the user token.
-      - name: Delegate to the repository coding agent
+      - name: Recheck approval and delegate to the repository coding agent
         env:
           GH_TOKEN: ${{ secrets.COPILOT_ASSIGN_TOKEN }}
-          ISSUE: ${{ inputs.issue }}
+          REVISION: ${{ needs.inspect.outputs.revision }}
         run: |
           : "${GH_TOKEN:?Configure COPILOT_ASSIGN_TOKEN in the development-agent environment}"
+          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" | jq -e '
+            .updated_at == env.REVISION and .state == "open" and (has("pull_request") | not)
+            and all(.assignees[]; .login != "copilot-swe-agent[bot]" and .login != "Copilot")
+            and (env.LABELED != "true" or any(.labels[]; .name == "lanory:develop"))
+          '
           jq -n --arg repo "$GITHUB_REPOSITORY" '{
             assignees: ["copilot-swe-agent[bot]"],
             agent_assignment: {

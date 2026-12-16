@@ -1,6 +1,6 @@
 [Unit]
 Description=Lanory — home network topology and monitoring
-Documentation=https://github.com/lanory/lanory
+Documentation=https://github.com/tzzs/lanory
 # Lanory reads the router/host network state, so it must start after the network
 # is configured. It does not need to be ordered before network-online: it
 # tolerates interfaces that are not up yet and rediscovers on its own schedule.

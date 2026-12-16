@@ -19,6 +19,10 @@
  * localStorage but left the visible text in the previous language until reload.
  */
 
+import { trafficZh, trafficEn } from '@/features/monitoring/messages'
+import { adaptersZh, adaptersEn } from './adapters'
+import { snapshotsZh, snapshotsEn } from './snapshots'
+
 export type Language = 'zh-CN' | 'en'
 
 export const LANGUAGES: { value: Language; label: string; native: string }[] = [
@@ -31,6 +35,10 @@ const STORAGE_KEY = 'lanory.language'
 type Dict = Record<string, string>
 
 const zhCN: Dict = {
+  ...trafficZh,
+  ...adaptersZh,
+  ...snapshotsZh,
+  'source.wireless': '无线关联',
   // ---- app shell ----
   'app.name': 'Lanory Network 网绘',
   'app.slogan': '家的网络，一图看清。',
@@ -310,7 +318,7 @@ const zhCN: Dict = {
   'settings.db_rows': '数据行数',
   'settings.db_schema': 'Schema 版本',
   'settings.probe_defaults': '以下默认值用于新建的自动探测目标，已有目标保留各自的配置。',
-  'settings.retention': '探测记录保留天数',
+  'settings.retention': '探测记录、事件和原始证据保留天数',
   'settings.about': '关于',
   'settings.version': '版本',
   'settings.monitoring_timeout': '探测超时',
@@ -451,6 +459,10 @@ const zhCN: Dict = {
 }
 
 const en: Dict = {
+  ...trafficEn,
+  ...adaptersEn,
+  ...snapshotsEn,
+  'source.wireless': 'Wireless association',
   'app.name': 'Lanory Network',
   'app.slogan': 'See your home network at a glance.',
   'app.slogan_en': 'See your home network at a glance.',
@@ -721,7 +733,7 @@ const en: Dict = {
   'settings.db_rows': 'Rows',
   'settings.db_schema': 'Schema version',
   'settings.probe_defaults': 'These defaults apply to new automatic probes. Existing targets keep their own settings.',
-  'settings.retention': 'Probe history retention (days)',
+  'settings.retention': 'Probe, event and evidence retention (days)',
   'settings.about': 'About',
   'settings.version': 'Version',
   'settings.monitoring_timeout': 'Probe timeout',

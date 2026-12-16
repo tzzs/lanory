@@ -63,28 +63,15 @@ PKG_DESCRIPTION = (
     "interactive topology, and monitors reachability over time. "
     "Read-only: it never modifies WAN/LAN/DHCP/firewall/DNS/routes."
 )
-PKG_URL = "https://github.com/lanory/lanory"
+PKG_URL = "https://github.com/tzzs/lanory"
 PKG_LICENSE = "MIT"
 
-# Runtime dependencies, verified against a real iStoreOS 25.12.5 package database
-# rather than guessed. The two package managers use different names for the same
-# things, and OpenWrt's iproute2 splits into separate packages:
-#
-#   opkg (.ipk)            apk (.apk)              what it provides
-#   libc                   libc                    the C library
-#   iproute2-ip-full       ip-full                 `ip -j link/addr/neigh`
-#   bridge                 ip-bridge               `bridge -j fdb show`
-#   ubus                   ubus                    `ubus call network.interface dump`
-#   libubox                (pulled in by ubus)     blobmsg helpers
-#   libjson-c              libjson-c5              JSON parsing
-#   ca-bundle              ca-bundle               HTTPS to a vendor API
-#
-# libubox and libjson-c5 carry an ABI date suffix in their package name
-# (libubox20260213), so the apk dependency list does not pin them directly:
-# ubus already depends on the right one, and hard-coding a date would make the
-# package refuse to install the moment iStoreOS bumps the ABI.
-DEPENDS_IPK = "libc,iproute2-ip-full,bridge,ubus,libjson-c,ca-bundle"
-DEPENDS_APK = "libc ip-full ip-bridge ubus ca-bundle"
+# Both OpenWrt 24.10 opkg and iStoreOS 25.12 apk split iproute2 into
+# ip-full and ip-bridge. Let ubus depend on its ABI-specific libraries.
+RUNTIME_DEPENDENCIES = ("libc", "ip-full", "ip-bridge", "ubus", "ca-bundle")
+DEPENDS_IPK = ", ".join(RUNTIME_DEPENDENCIES)
+DEPENDS_APK = " ".join(RUNTIME_DEPENDENCIES)
+BUILD_TIME = int(os.environ.get("SOURCE_DATE_EPOCH", int(time.time())))
 
 # go GOARCH/GOARM -> OpenWrt package architecture name
 ARCH_MAP = {
@@ -154,7 +141,7 @@ def add_file(tar: tarfile.TarFile, path: str, mode: int, data: bytes | None = No
     arcname = path.lstrip("/")
     info = tarfile.TarInfo(arcname)
     info.mode = mode
-    info.mtime = int(mtime or time.time())
+    info.mtime = int(mtime) if mtime is not None else BUILD_TIME
     info.uid = 0
     info.gid = 0
     info.uname = "root"
@@ -176,7 +163,7 @@ def add_dir(tar: tarfile.TarFile, path: str, mtime: float | None = None) -> None
     info = tarfile.TarInfo(arcname)
     info.type = tarfile.DIRTYPE
     info.mode = 0o755
-    info.mtime = int(mtime or time.time())
+    info.mtime = int(mtime) if mtime is not None else BUILD_TIME
     info.uid = 0
     info.gid = 0
     info.uname = "root"
@@ -358,10 +345,13 @@ def build_ipk(binary: str, version: str, arch: str, out_dir: str) -> str:
     # Match OpenWrt scripts/ipkg-build, including the outer archive.
     name = f"{PKG_NAME}_{version}_{arch}.ipk"
     dest = os.path.join(out_dir, name)
-    with tarfile.open(dest, "w:gz", format=tarfile.GNU_FORMAT) as package:
+    outer = io.BytesIO()
+    with tarfile.open(fileobj=outer, mode="w", format=tarfile.GNU_FORMAT) as package:
         add_file(package, "./debian-binary", 0o644, b"2.0\n")
         add_file(package, "./data.tar.gz", 0o644, data_gz)
         add_file(package, "./control.tar.gz", 0o644, control_gz)
+    with open(dest, "wb") as output:
+        output.write(gzip_bytes(outer.getvalue()))
     return dest
 
 
@@ -397,7 +387,7 @@ def pkginfo(version: str, arch: str, datahash: str, size: int) -> str:
         f"pkgver = {version}",
         f"pkgdesc = {PKG_DESCRIPTION}",
         f"url = {PKG_URL}",
-        f"builddate = {int(time.time())}",
+        f"builddate = {BUILD_TIME}",
         f"packager = {PKG_MAINTAINER}",
         f"size = {size}",
         f"arch = {arch}",
@@ -427,7 +417,7 @@ def _tar_add_with_pax(tar: tarfile.TarFile, path: str, mode: int, data: bytes, m
     info = tarfile.TarInfo(path.lstrip("/"))
     info.mode = mode
     info.size = len(data)
-    info.mtime = int(mtime or time.time())
+    info.mtime = int(mtime) if mtime is not None else BUILD_TIME
     info.uid = 0
     info.gid = 0
     info.uname = "root"
@@ -754,8 +744,8 @@ exit 0
         f"pkgname = luci-app-lanory\n"
         f"pkgver = {version}\n"
         f"pkgdesc = LuCI menu and status pages for Lanory.\n"
-        f"url = https://github.com/lanory/lanory\n"
-        f"builddate = {int(time.time())}\n"
+        f"url = https://github.com/tzzs/lanory\n"
+        f"builddate = {BUILD_TIME}\n"
         f"packager = Lanory contributors\n"
         f"size = {sum(len(d) for _dst, _mode, d in entries)}\n"
         f"arch = noarch\n"

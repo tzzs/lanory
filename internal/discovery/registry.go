@@ -100,6 +100,26 @@ func (s *RunSummary) Failed() bool {
 	return false
 }
 
+// Completed reports whether the requested source supplied a complete snapshot.
+// A successful empty association table is meaningful even when no other
+// collector ran. A partial result from an errored collector cannot prove absence.
+func (s *RunSummary) Completed(name string) bool {
+	if s == nil || s.Cancelled {
+		return false
+	}
+	for _, run := range s.Collectors {
+		if run.Name == name {
+			// The FDB fallback returns nil when no source could be read.
+			// An actual, observed empty table is a non-nil empty slice.
+			if name == model.CollectorBridgeFDB && run.Results == nil {
+				return false
+			}
+			return run.Err == nil && run.Status == model.JobCompleted
+		}
+	}
+	return false
+}
+
 // Registry owns the collector set.
 //
 // It is safe for concurrent use: status reads and runs take different locks, so
@@ -127,7 +147,9 @@ func NewRegistry(cfg *config.Config) *Registry {
 		now:            time.Now,
 		maxConcurrency: DefaultMaxConcurrency,
 	}
-	if cfg != nil {
+	if cfg == nil {
+		r.applyEnabled(config.Default().Collectors)
+	} else {
 		r.maxConcurrency = clampConcurrency(cfg.Discovery.MaxConcurrency)
 		r.applyEnabled(cfg.Collectors)
 	}
@@ -154,6 +176,8 @@ func (r *Registry) applyEnabled(c config.CollectorsConfig) {
 	r.enabled[model.CollectorBridgeFDB] = c.FDB
 	r.enabled[model.CollectorLLDP] = c.LLDP
 	r.enabled[model.CollectorMDNS] = c.MDNS
+	r.enabled[model.CollectorSSDP] = c.SSDP
+	r.enabled[model.CollectorWireless] = c.Wireless
 	r.enabled[model.CollectorScan] = c.Scan
 }
 
@@ -453,6 +477,14 @@ func (r *Registry) selectCollectors(names []string) []Collector {
 		if explicit {
 			if !want[c.Name()] {
 				continue
+			}
+			// A manual refresh must not opt the host into multicast or
+			// reading optional association and neighbour tables.
+			switch c.Name() {
+			case model.CollectorSSDP, model.CollectorWireless, model.CollectorLLDP:
+				if !r.enabled[c.Name()] {
+					continue
+				}
 			}
 		} else if !r.enabled[c.Name()] {
 			continue

@@ -98,6 +98,9 @@ type LinkStatus struct {
 	Status     model.EdgeStatus       `json:"status"`
 	Reason     string                 `json:"reason,omitempty"`
 	ReasonCode *model.Reason          `json:"reason_code,omitempty"`
+	// Only live, paired kernel readings can be used to derive traffic.
+	countersOK bool
+	ifIndex    string
 }
 
 // Observe polls the interface state once and returns the status of every
@@ -165,7 +168,17 @@ func (o *LinkObserver) Observe() ([]LinkStatus, error) {
 			o.detectTransitions(name, prev, sample, now)
 		}
 		o.last[name] = sample
-		out = append(out, LinkStatus{Interface: iface, Status: status, Reason: reason, ReasonCode: edgeReasonCodeFor(sample)})
+		dir := filepath.Join(o.sysRoot, name)
+		rx, rxOK := readCounter(dir, "rx_bytes")
+		tx, txOK := readCounter(dir, "tx_bytes")
+		if rxOK && txOK {
+			iface.RXBytes, iface.TXBytes = rx, tx
+		}
+		index, _ := readSysfsString(dir, "ifindex")
+		out = append(out, LinkStatus{
+			Interface: iface, Status: status, Reason: reason, ReasonCode: edgeReasonCodeFor(sample),
+			countersOK: rxOK && txOK, ifIndex: index,
+		})
 	}
 	return out, nil
 }

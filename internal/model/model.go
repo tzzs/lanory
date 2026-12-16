@@ -194,6 +194,7 @@ const (
 	SourceLLDP      DiscoverySource = "lldp"
 	SourceMDNS      DiscoverySource = "mdns"
 	SourceSSDP      DiscoverySource = "ssdp"
+	SourceWireless  DiscoverySource = "wireless"
 	SourceSNMP      DiscoverySource = "snmp"
 	SourceXiaomi    DiscoverySource = "xiaomi"
 	SourceScan      DiscoverySource = "scan"
@@ -256,6 +257,8 @@ const (
 	CollectorBridgeFDB  = "bridge_fdb"
 	CollectorLLDP       = "lldp"
 	CollectorMDNS       = "mdns"
+	CollectorSSDP       = "ssdp"
+	CollectorWireless   = "wireless"
 	CollectorScan       = "scan"
 )
 

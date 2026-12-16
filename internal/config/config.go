@@ -70,16 +70,18 @@ type DiscoveryConfig struct {
 
 // CollectorsConfig enables or disables individual collectors.
 type CollectorsConfig struct {
-	OpenWrt bool `yaml:"openwrt"`
-	ARP     bool `yaml:"arp"`
-	NDP     bool `yaml:"ndp"`
-	DHCP    bool `yaml:"dhcp"`
-	FDB     bool `yaml:"fdb"`
-	LLDP    bool `yaml:"lldp"`
-	MDNS    bool `yaml:"mdns"`
-	SSDP    bool `yaml:"ssdp"`
-	SNMP    bool `yaml:"snmp"`
-	Scan    bool `yaml:"scan"`
+	OpenWrt       bool   `yaml:"openwrt"`
+	ARP           bool   `yaml:"arp"`
+	NDP           bool   `yaml:"ndp"`
+	DHCP          bool   `yaml:"dhcp"`
+	FDB           bool   `yaml:"fdb"`
+	LLDP          bool   `yaml:"lldp"`
+	MDNS          bool   `yaml:"mdns"`
+	SSDP          bool   `yaml:"ssdp"`
+	SSDPInterface string `yaml:"ssdp_interface"`
+	Wireless      bool   `yaml:"wireless"`
+	SNMP          bool   `yaml:"snmp"`
+	Scan          bool   `yaml:"scan"`
 }
 
 // MonitoringConfig controls the probe engine.
@@ -165,16 +167,18 @@ func Default() *Config {
 			RateLimit:         64,
 		},
 		Collectors: CollectorsConfig{
-			OpenWrt: true,
-			ARP:     true,
-			NDP:     true,
-			DHCP:    true,
-			FDB:     true,
-			LLDP:    false,
-			MDNS:    false,
-			SSDP:    false,
-			SNMP:    false,
-			Scan:    false,
+			OpenWrt:       true,
+			ARP:           true,
+			NDP:           true,
+			DHCP:          true,
+			FDB:           true,
+			LLDP:          false,
+			MDNS:          false,
+			SSDP:          false,
+			SSDPInterface: "br-lan",
+			Wireless:      false,
+			SNMP:          false,
+			Scan:          false,
 		},
 		Monitoring: MonitoringConfig{
 			Enabled:          true,

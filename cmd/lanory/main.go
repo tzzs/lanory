@@ -40,7 +40,7 @@ import (
 
 // Build information, overridden with -ldflags "-X main.version=...".
 var (
-	version = "0.1.0"
+	version = "0.2.0"
 	commit  = "none"
 )
 
@@ -200,9 +200,6 @@ func loadConfig(opts options) (*config.Config, error) {
 		cfg.Auth.Token = opts.authToken
 		cfg.Auth.Enabled = true
 	}
-	// Note: a token arriving through LANORY_AUTH_TOKEN (config.go) must enable
-	// auth too. That is handled once below, after the App exists, so every
-	// source (flag, env, file) goes through the same path.
 	if opts.logLevel != "" {
 		cfg.Logging.Level = opts.logLevel
 	}
@@ -313,7 +310,11 @@ func serve(parent context.Context, cfg *config.Config, opts options, logger *slo
 		if err != nil {
 			return fmt.Errorf("check demo database: %w", err)
 		}
-		if counts.Total > 0 {
+		reports, err := store.AgentReports(parent)
+		if err != nil {
+			return fmt.Errorf("check remote sites: %w", err)
+		}
+		if counts.Total > 0 || len(reports) > 0 {
 			return errors.New("demo mode needs a separate database; use --db with a new file or a demo database")
 		}
 	}
@@ -325,12 +326,18 @@ func serve(parent context.Context, cfg *config.Config, opts options, logger *slo
 	bus := events.New(512)
 	api.Version = version
 
+	cfg.Auth.Enabled = cfg.Auth.Enabled || cfg.Auth.Token != ""
+	agents, err := loadAgents(cfg)
+	if err != nil {
+		return err
+	}
 	app, err := api.New(api.Options{
-		Config:   cfg,
-		Store:    store,
-		Bus:      bus,
-		Platform: hostAdapter{host},
-		WebDir:   cfg.Server.WebDir,
+		AgentKeys: agents.keys,
+		Config:    cfg,
+		Store:     store,
+		Bus:       bus,
+		Platform:  hostAdapter{host},
+		WebDir:    cfg.Server.WebDir,
 	})
 	if err != nil {
 		return fmt.Errorf("build application: %w", err)
@@ -351,6 +358,7 @@ func serve(parent context.Context, cfg *config.Config, opts options, logger *slo
 	// both in the database (SourceDemo) and in the UI (demo banner).
 	demoProvider := demo.NewProvider(store, cfg.Demo.Enabled, cfg.Demo.Seed)
 	app.SetDemo(demoProvider)
+	wireAdapters(app)
 	if seedDemo {
 		if err := demoProvider.Seed(parent, cfg.Demo.Seed); err != nil {
 			return fmt.Errorf("seed demo dataset: %w", err)
@@ -389,6 +397,9 @@ func serve(parent context.Context, cfg *config.Config, opts options, logger *slo
 	// (the tests).
 	ctx, stop := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if agents.endpoint != "" {
+		go agents.publish(ctx, app, logger)
+	}
 
 	errCh := make(chan error, 1)
 	go func() {

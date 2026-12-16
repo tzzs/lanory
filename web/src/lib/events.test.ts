@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { setLanguage } from '@/i18n'
-import { eventTransition, eventValueLabel } from '@/lib/events'
+import { eventChange, eventLabel, eventMessage, eventTransition, eventValueLabel } from '@/lib/events'
+import type { NetworkEvent } from '@/types/api'
 
 /**
  * An event's old and new values are the raw tokens the backend stores. The
@@ -48,5 +49,32 @@ describe('eventTransition', () => {
     setLanguage('zh-CN')
     expect(eventTransition('device.discovered', '', '')).toBe('')
     expect(eventTransition('device.discovered', 'up', '')).toBe('')
+  })
+})
+
+describe('localized event history', () => {
+  const event: NetworkEvent = {
+    id: 'watch', event_type: 'device.offline', old_value: 'online', new_value: 'sleeping',
+    message: '3 consecutive failed probes', evidence: 'demo dataset', timestamp: '2026-01-01T00:00:00Z',
+  }
+
+  it('uses the resulting state, including sleeping samples in older datasets', () => {
+    setLanguage('zh-CN')
+    expect(eventLabel(event)).toBe('设备休眠')
+    expect(eventMessage(event)).toBe('连续 3 次探测未收到响应')
+    expect(eventMessage({ ...event, evidence: '' })).toBe(event.message)
+    setLanguage('en')
+    expect(eventLabel(event)).toBe('Device sleeping')
+    expect(eventMessage(event)).toBe('No response to 3 consecutive probes')
+  })
+
+  it('translates structured probe updates but preserves unstructured device values', () => {
+    setLanguage('zh-CN')
+    const updated: NetworkEvent = {
+      ...event, event_type: 'device.updated', evidence: '', reason_code: { code: 'probe.awaiting_first' },
+    }
+    expect(eventMessage(updated)).toBe('等待首次探测')
+    expect(eventChange(updated)).toBe('在线 → 休眠')
+    expect(eventChange({ ...updated, reason_code: undefined })).toBe('online → sleeping')
   })
 })

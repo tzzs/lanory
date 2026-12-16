@@ -27,7 +27,7 @@ import {
   formatSpeed,
   sourceLabel,
 } from '@/lib/devices'
-import { eventTransition } from '@/lib/events'
+import { eventChange, eventLabel, eventMessage } from '@/lib/events'
 import type { Device, NetworkEvent, InterfaceStatus } from '@/types/api'
 
 /* -------------------------------------------------------------------------- */
@@ -129,13 +129,13 @@ function DeviceMiniRow({ device, trailing }: { device: Device; trailing?: React.
 /* -------------------------------------------------------------------------- */
 
 function EventMiniRow({ event }: { event: NetworkEvent }) {
-  const transition = eventTransition(event.event_type, event.old_value, event.new_value)
+  const transition = eventChange(event)
   return (
     <li className="flex items-start justify-between gap-3 py-2">
       <div className="min-w-0">
-        <p className="truncate text-sm text-fg">{translateReason(event.reason_code, event.message || t(`event.${event.event_type}`))}</p>
+        <p className="truncate text-sm text-fg">{eventMessage(event)}</p>
         <p className="text-[11px] text-muted">
-          {t(`event.${event.event_type}`)}
+          {eventLabel(event)}
           {transition ? ` · ${transition}` : ''}
         </p>
       </div>

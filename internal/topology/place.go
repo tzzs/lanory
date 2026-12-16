@@ -11,11 +11,9 @@ import (
 //
 // The decision ladder, strongest evidence first:
 //
-//  1. An observed_mac_port edge — the device hangs under the device that owns
-//     the bridge port it was learned on. This is the primary placement.
-//  2. A stored physical_link edge (LLDP confirmed the neighbour) — the device
-//     hangs under its neighbour.
-//  3. A user_defined edge — the user's assertion wins over everything computed.
+//  1. A user-defined, locked or confirmed relation.
+//  2. A current physical neighbour or local wireless association.
+//  3. An observed MAC behind a bridge port.
 //  4. A logical_network edge — the device hangs under the network node it shares
 //     an address with. This is the weakest relation and is marked unverified
 //     unless a stronger edge corroborates it.
@@ -74,7 +72,7 @@ func assignParents(idx *nodeIndex, devices []model.Device, interfaces []model.Ne
 	var obs []portObs
 	seenObs := map[string]bool{}
 	for _, e := range edges {
-		if e.Type != model.EdgeTypeObservedMACPort {
+		if e.Type != model.EdgeTypeObservedMACPort || e.Status == model.EdgeStatusUnverified && e.DiscoverySource == model.SourceBridgeFDB {
 			continue
 		}
 		// The relation may be stored in either direction; the device is the
@@ -150,31 +148,38 @@ func assignParents(idx *nodeIndex, devices []model.Device, interfaces []model.Ne
 		unverified[o.devID] = o.conf < ConfidenceFDB
 	}
 
-	// 2. Confirmed physical links and user assertions override the computed
-	//    placement. A user assertion is never downgraded.
+	// Keep explicit associations out of ambiguous FDB groups. A user
+	// placement wins regardless of the order in which edges were loaded.
+	explicit := map[string]bool{}
+	manual := map[string]bool{}
+	adjacent := map[string][]string{}
 	for _, e := range edges {
 		srcDev := strings.TrimPrefix(e.Source, "dev-")
 		dstDev := strings.TrimPrefix(e.Target, "dev-")
-		if _, ok := byID[srcDev]; !ok {
+		if byID[srcDev] == nil || byID[dstDev] == nil || srcDev == dstDev {
 			continue
 		}
-		if _, ok := byID[dstDev]; !ok {
-			continue
-		}
-		switch e.Type {
-		case model.EdgeTypeUserDefined:
-			parent[dstDev] = deviceNodeID(srcDev)
+		switch {
+		case e.Type == model.EdgeTypeUserDefined || e.UserConfirmed || e.Locked:
+			manual[dstDev] = true
 			reason[dstDev] = "user confirmed relation"
-			unverified[dstDev] = false
-		case model.EdgeTypePhysicalLink:
-			// LLDP confirmed adjacency: only place the device when nothing
-			// stronger (a port observation) already did.
-			if _, ok := parent[dstDev]; !ok {
-				parent[dstDev] = deviceNodeID(srcDev)
-				reason[dstDev] = "confirmed adjacent device"
-				unverified[dstDev] = false
+		case (e.Type == model.EdgeTypePhysicalLink || e.Type == model.EdgeTypeWirelessAssoc) && !e.Unverified:
+			if e.Type == model.EdgeTypePhysicalLink && e.DiscoverySource == model.SourceLLDP {
+				if iface, ok := ifaceByID[e.SourceInterfaceID]; ok && iface.DeviceID == srcDev && iface.BridgeID != "" {
+					key := iface.BridgeID + "/" + iface.Name
+					adjacent[key] = append(adjacent[key], dstDev)
+				}
 			}
+			if manual[dstDev] {
+				continue
+			}
+			reason[dstDev] = string(e.Type)
+		default:
+			continue
 		}
+		explicit[dstDev] = true
+		parent[dstDev] = deviceNodeID(srcDev)
+		unverified[dstDev] = false
 	}
 
 	// 3. Logical network membership, for devices that have no placement yet.
@@ -220,11 +225,31 @@ func assignParents(idx *nodeIndex, devices []model.Device, interfaces []model.Ne
 	// 5. Group devices that share a port with no known intermediate.
 	byPort := map[string][]string{}
 	for _, o := range obs {
-		if o.port == "" {
+		if o.port == "" || explicit[o.devID] {
 			continue
 		}
 		key := o.bridge + "/" + o.port
 		byPort[key] = append(byPort[key], o.devID)
+	}
+	// A switch may advertise LLDP without having sent ordinary traffic.
+	// Use only a unique adjacent switch on this exact interface for grouping.
+	// The underlying observations stay router FDB edges, never switch ports.
+	for key, ids := range adjacent {
+		if len(ids) != 1 || manual[ids[0]] || byID[ids[0]].Type != model.DeviceTypeSwitch {
+			continue
+		}
+		// Never move a directly observed peer into an unresolved segment
+		// when other switch-like devices also occur in the FDB.
+		ambiguous := false
+		for _, id := range byPort[key] {
+			if d := byID[id]; d != nil && isSwitchLike(d) {
+				ambiguous = true
+				break
+			}
+		}
+		if !ambiguous {
+			byPort[key] = append(byPort[key], ids[0])
+		}
 	}
 	for _, seg := range groupUnresolved(idx, byPort, byID, bridgeOwner) {
 		idx.add(seg)

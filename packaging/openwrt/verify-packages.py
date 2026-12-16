@@ -112,6 +112,10 @@ def check_ipk(path: str, binary_path: str | None) -> None:
     else:
         ok(f"{name}: control has all required fields")
 
+    dependencies = {item.strip() for item in fields.get("Depends", "").split(",")}
+    if dependencies != {"libc", "ip-full", "ip-bridge", "ubus", "ca-bundle"}:
+        fail(f"{name}: incorrect OpenWrt 24.10 runtime dependencies {dependencies}")
+
     if fields.get("Package") != "lanory":
         fail(f"{name}: Package is {fields.get('Package')!r}, want 'lanory'")
 

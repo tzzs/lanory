@@ -2,12 +2,11 @@
 
 ## Status of this directory
 
-**The build was not executed in the environment that produced these files.** No
-OpenWrt SDK, no cross toolchain and no OpenWrt device were available (the
-development host is macOS/arm64). Everything here follows the OpenWrt package
-conventions and has been reviewed against the upstream package skeleton, but it
-is unbuilt configuration until you run the commands below on a Linux host with
-the matching SDK.
+The 0.2 candidate passed installation and removal with opkg in an OpenWrt
+24.10.4 x86_64 rootfs. On iStoreOS 25.12.6 ARM64, apk installed both
+packages in a temporary root, upgraded from 0.1.7, then removed them.
+Package scripts were disabled on the router. The new binary ran on a separate
+loopback port with a temporary database. See [acceptance](../../docs/acceptance.md).
 
 What *is* verified, because it was run:
 
@@ -35,7 +34,7 @@ What *is* verified, because it was run:
 What is *not* verified:
 
 - the APK/IPK actually builds under the OpenWrt 25.12 buildroot;
-- the package installs and runs on a real iStoreOS 25.12.5 device;
+- unattended procd upgrade and rollback on a deployed service;
 - the LuCI pages render under the LuCI version shipped with those releases.
 
 Treat the version numbers in `Makefile` as the target, not as a test result.
@@ -66,8 +65,8 @@ Runtime (declared in the `Makefile`):
 
 | Dependency | Why |
 | --- | --- |
-| `iproute2-ip-full` | `ip -j link`, `ip -j addr`, `ip -j neigh` (JSON output needs the full variant) |
-| `bridge` | `bridge -j fdb show` for the bridge forwarding database |
+| `ip-full` | `ip -j link`, `ip -j addr`, `ip -j neigh` (JSON output needs the full variant) |
+| `ip-bridge` | `bridge -j fdb show` for the bridge forwarding database |
 | `ubus`, `libubox`, `libjson-c` | `ubus call network.interface dump` for interface roles |
 | `ca-bundle` | HTTPS to an upstream modem or a vendor management API |
 | `libc` | baseline |
@@ -435,7 +434,7 @@ schedule. If you want to reduce writes further:
 | forgot the token | `cat /etc/lanory/token`, or delete it and restart to generate a new one |
 | service starts, UI does not load | `/etc/init.d/lanory status`; `netstat -ltnp \| grep 8787`; the listen address in UCI |
 | "no devices" on a fresh install | `bridge fdb show` has entries; `ip neigh` is not empty; the FDB collector needs the `bridge` package |
-| empty interface list | `ubus call network.interface dump` works; `iproute2-ip-full` is installed, not the trimmed `ip-tiny` |
+| empty interface list | `ubus call network.interface dump` works; `ip-full` is installed, not the trimmed `ip-tiny` |
 | DHCP hostnames missing | `/tmp/dhcp.leases` exists and is readable |
 | memory grows | lower `discovery.max_concurrency`, raise the intervals |
 | 401/403 from a vendor adapter | the adapter stopped after one rejected attempt. Lanory does not retry with another password |

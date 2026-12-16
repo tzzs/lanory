@@ -21,7 +21,7 @@ Everything needed to build, test and change Lanory.
 | Tool | Version | Needed for |
 | --- | --- | --- |
 | Go | 1.26+ | everything |
-| Node.js | 22+ | the frontend (`web/`), and `make web` |
+| Node.js | 24.15+ (24.x) | the frontend (`web/`), and `make web` |
 | npm | 10+ | frontend dependencies |
 | make | any | the convenience targets |
 | sqlite3 | optional | inspecting the database by hand |

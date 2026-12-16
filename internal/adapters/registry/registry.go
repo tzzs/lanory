@@ -10,18 +10,22 @@ package registry
 import (
 	"github.com/lanory/lanory/internal/adapters"
 	"github.com/lanory/lanory/internal/adapters/generic"
+	"github.com/lanory/lanory/internal/adapters/snapshot"
 	"github.com/lanory/lanory/internal/adapters/xiaomi"
 )
 
 // New returns a registry with every adapter Lanory ships.
 //
-// Phase 1 is the generic adapter; phase 2 adds Xiaomi. Registering a vendor here
+// Registering a vendor here
 // does not change the behaviour of the others: each adapter is probed
 // independently and an empty result is never an error.
 func New() *adapters.Registry {
 	r := adapters.NewRegistry()
 	r.Register(generic.Name, generic.New)
 	r.Register(xiaomi.Name, xiaomi.New)
+	for _, vendor := range adapters.ExportVendors() {
+		r.Register(vendor, snapshot.New)
+	}
 	return r
 }
 

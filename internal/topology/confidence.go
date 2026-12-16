@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/lanory/lanory/internal/discovery"
 	"github.com/lanory/lanory/internal/model"
 )
 
@@ -140,6 +141,8 @@ func BoostForSource(src model.DiscoverySource) float64 {
 	switch src {
 	case model.SourceLLDP:
 		return ConfidenceLLDP
+	case model.SourceWireless:
+		return discovery.ConfidenceWireless
 	case model.SourceDHCP:
 		return ConfidenceDHCP
 	case model.SourceARP, model.SourceNDP:

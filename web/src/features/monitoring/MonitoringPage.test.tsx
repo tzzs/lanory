@@ -10,6 +10,9 @@ vi.mock('@/hooks/useApi', () => ({
   useMonitoring: () => useMonitoringMock(),
   useRunProbe: () => useRunProbeMock(),
 }))
+vi.mock('@/lib/api', () => ({
+  api: { monitoringTraffic: async () => ({ enabled: true, points: [] }) },
+}))
 
 /**
  * The monitoring page must survive a null `recent`.

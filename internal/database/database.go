@@ -189,7 +189,7 @@ func (d *DB) Stats() (*Stats, error) {
 	for _, table := range []string{
 		"devices", "device_addresses", "device_identities", "network_interfaces",
 		"topology_edges", "discovery_evidence", "probe_targets", "probe_results",
-		"network_events", "topology_layout", "app_settings",
+		"network_events", "topology_layout", "app_settings", "port_traffic",
 	} {
 		var n int
 		if err := d.QueryRow(fmt.Sprintf("SELECT COUNT(*) FROM %s", table)).Scan(&n); err != nil {

@@ -63,13 +63,11 @@ Internet
 | ✅ | Installable `.ipk` + `.apk` for x86_64 / aarch64 / armv7 / i386 (**not MIPS**) | built by the direct packager and format-verified; signable (`make apk-sign`); see [verification limits](packaging/openwrt/README.md#status-of-this-directory) for SDK and device testing |
 | ✅ | Demo Mode: the whole UI without a router | implemented |
 | ✅ | Chinese and English UI | implemented |
-| ⚠️ | LLDP and mDNS collectors | implemented, opt-in, not exercised against a real multicast network yet |
-| ❌ | SSDP collector | not implemented; configuration name reserved |
-| ⚠️ | Generic router adapter | implemented (no client enumeration) |
-| ⚠️ | Xiaomi router adapter | implemented, capability detection; verified with a fake device only |
-| ❌ | TP-Link / ASUS / Huawei / SNMP adapters | reserved in the registry, not implemented |
-| ❌ | Active subnet scanning | code path exists, disabled by default, not the recommended mode |
-| ❌ | Multi-agent / cross-subnet topology | not implemented |
+| ✅ | [Port traffic and events](docs/traffic.md) | 1h, 6h and 24h charts, bilingual events, search and pagination |
+| ✅ | [Multi-site topology and JSON exchange](docs/sites.md) | HTTPS push with site isolation, read-only file previews |
+| ⚠️ | [LLDP, mDNS, SSDP and wireless association](docs/discovery.md) | opt-in, fixture-tested, hardware compatibility pending |
+| ⚠️ | [Generic, Xiaomi and export adapters](docs/adapters.md) | manual reads, TP-Link, ASUS, Huawei client tables and SNMP bridge tables via file or HTTPS export. No direct SNMP polling |
+| ⚠️ | Active subnet scanning | disabled by default, authorized subnets only |
 
 The honest status of every package is in **[docs/architecture.md](docs/architecture.md#current-status)**.
 
@@ -143,9 +141,9 @@ Full instructions, dependency list, upgrade and purge semantics:
 > conffiles, install scripts, file modes and that the packaged binary is
 > byte-identical to the release binary.
 >
-> **Not verified:** that `opkg`/`apk` on a real router accepts them, and that the
-> service starts there — there is no OpenWrt device in this environment. Test on
-> your hardware before relying on it.
+> 0.2 candidate APK installation and upgrade were exercised in an isolated root on
+> iStoreOS 25.12.6. The IPK was installed and removed in an OpenWrt 24.10.4 x86_64 rootfs.
+> No production service was replaced.
 
 ### Generic Linux (systemd)
 
@@ -193,7 +191,7 @@ Details: [docs/demo.md](docs/demo.md).
 
 ## Development
 
-Requirements: Go 1.26+, Node 22+ (frontend only).
+Requirements: Go 1.26+, Node 24.15+ (24.x) (frontend only).
 
 ```sh
 make web-dev      # terminal 1: Vite dev server on :5173, proxies /api to :8787
@@ -213,7 +211,7 @@ internal/discovery/    collectors: openwrt, fdb, arp, ndp, dhcp, lldp, mdns
 internal/device/       Device Identity Engine (merge rules, precedence)
 internal/topology/     graph construction, confidence, layout
 internal/monitoring/   probe engine, state transitions, internet health
-internal/adapters/     router adapters: generic, xiaomi (+ capability registry)
+internal/adapters/     router adapters: generic, Xiaomi, CSV and SNMP table exports
 internal/api/          REST + SSE + static hosting
 internal/demo/         Demo Mode dataset and loader
 internal/platform/     OpenWrt vs generic Linux detection
@@ -228,18 +226,12 @@ Read [docs/development.md](docs/development.md) before your first change, and
 
 ## Roadmap
 
-**Now (0.1)** — the current tree
-Passive discovery, identity engine, topology, monitoring, manual editing, SSE,
-OpenWrt packaging, Demo Mode, bilingual UI.
+**[Download 0.2.0](https://github.com/tzzs/lanory/releases/tag/v0.2.0)**
 
-**Next (0.2)**
-Verify the OpenWrt package against a real 25.12 / iStoreOS 25.12.5 target; verify
-the Xiaomi adapter against real hardware; LLDP-based switch discovery; per-port
-traffic graphs; a second language pass on the event log.
-
-**Later**
-TP-Link / ASUS adapters, generic SNMP, multi-agent probing across subnets, WiFi
-association from the wireless driver, export / import of the topology.
+This release adds traffic charts, link evidence, multi-site snapshots and adapter reports.
+Back up the database and review the retention window before upgrading. Old events
+and raw evidence are now pruned at startup. Further validation covers vendor firmware,
+wireless and multicast environments and longer deployments. See [acceptance](docs/acceptance.md).
 
 **Never**
 Writing to the router's configuration. Cloud sync. Accounts. Telemetry.

@@ -33,9 +33,7 @@
 //     device. If the management API needs a login Lanory does not have, the
 //     adapter reports that fact and stops.
 //
-// The adapter registry is the extension point for future vendors (TP-Link,
-// ASUS, Huawei, generic SNMP, generic LLDP...). Registering an adapter must not
-// change the behaviour of any other adapter.
+// The registry isolates each vendor implementation.
 package adapters
 
 import (
@@ -44,6 +42,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -253,6 +252,11 @@ func (c Credential) Username() string { return c.username }
 // header for the configured target; never store, log or forward the result.
 func (c Credential) Secret() string { return c.secret }
 
+// Reflected checks if an untrusted response contains the configured secret.
+func (c Credential) Reflected(value string) bool {
+	return c.Configured() && strings.Contains(value, c.secret)
+}
+
 // Redacted renders a credential for diagnostics.
 func (c Credential) Redacted() string {
 	if !c.configured {
@@ -370,12 +374,20 @@ const (
 	ModeRepeater OperatingMode = "repeater"
 )
 
+// ExportVendors lists the supported client table formats in UI order.
+func ExportVendors() []string { return []string{"tplink", "asus", "huawei", "snmp"} }
+
+// SupportsExport reports whether an adapter accepts a client table export.
+func SupportsExport(vendor string) bool {
+	return slices.Contains(ExportVendors(), vendor)
+}
+
 // Config configures one adapter instance.
 type Config struct {
 	// ID identifies the adapter instance, e.g. "xiaomi-living-room". It scopes
 	// credentials and log lines.
 	ID string
-	// Vendor selects the adapter implementation ("generic", "xiaomi").
+	// Vendor selects the adapter implementation.
 	Vendor string
 	// Name is the display name of the device.
 	Name string
@@ -383,6 +395,8 @@ type Config struct {
 	Address string
 	// Port is the management port; zero means the adapter default.
 	Port int
+	// Snapshot holds the client export for an offline read. Never persist it.
+	Snapshot string `json:"-"`
 	// Credential is the authentication secret, held in memory only.
 	Credential Credential
 	// OperatingMode is what the user says the device does.
@@ -410,7 +424,7 @@ func (c Config) Normalize() (Config, error) {
 	if c.Vendor == "" {
 		return c, errors.New("adapters: vendor is required")
 	}
-	if c.Address == "" {
+	if c.Address == "" && !SupportsExport(c.Vendor) {
 		return c, errors.New("adapters: address is required")
 	}
 	if c.Port < 0 || c.Port > 65535 {
@@ -477,6 +491,8 @@ type Status struct {
 	Vendor string `json:"vendor"`
 	// Reachable reports whether the management endpoint answered.
 	Reachable bool `json:"reachable"`
+	// Rejected records an explicit rejection by the endpoint.
+	Rejected bool `json:"rejected"`
 	// Authenticated reports whether the adapter has a working credential. It is
 	// false whenever no credential is configured, even if the endpoint would
 	// accept anonymous requests.
@@ -630,6 +646,10 @@ func ResultSource(vendor string) model.DiscoverySource {
 		return model.SourceXiaomi
 	case "generic":
 		return model.SourceOpenWRT
+	case "snmp":
+		return model.SourceSNMP
+	case "tplink", "asus", "huawei":
+		return model.SourceManual
 	default:
 		return model.SourceScan
 	}

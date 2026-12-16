@@ -1,0 +1,12 @@
+{
+  "freq": 5180,
+  "clients": {
+    "06:77:88:99:AA:D2": {"assoc": true, "authorized": true, "signal": -51},
+    "04:66:77:88:99:e3": {"auth": true, "assoc": false},
+    "02:11:22:33:44:b7": {"auth": true},
+    "00:00:00:00:00:00": {"assoc": true},
+    "ff:ff:ff:ff:ff:ff": {"assoc": true},
+    "01:00:5E:00:00:01": {"assoc": true},
+    "invalid": {"assoc": true}
+  }
+}

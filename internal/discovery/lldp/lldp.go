@@ -1,34 +1,23 @@
-// Package lldp implements the LLDP neighbour collector.
-//
-// LLDP is the highest-confidence link evidence available: the peer device
-// announces itself, its chassis, its port and its capabilities. When a switch
-// or an access point speaks LLDP, Lanory can draw the exact cable.
-//
-// The catch is that almost nothing in a home network speaks LLDP. Consumer
-// switches and access points usually have it disabled or absent. So this
-// collector reports unsupported on most hosts, which is exactly what the
-// contract asks for: no lldpcli binary, no LLDP support.
-//
-// When it IS available, it is worth a lot: an LLDP neighbour is a confirmed
-// device on a confirmed port, which outranks every inferred relation.
+// Package lldp reads the local lldpd neighbour table. Chassis identifiers
+// and remote port labels are peer advertisements, separate from the local
+// interface on which the advertisement was received.
 package lldp
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/lanory/lanory/internal/discovery"
+	"github.com/lanory/lanory/internal/discovery/parsers"
 	"github.com/lanory/lanory/internal/model"
 )
 
-// Command names.
-const (
-	cmdLLDPCli = "lldpcli"
-)
+const cmdLLDPCli = "lldpcli"
 
 // commandTimeout bounds one lldpcli invocation.
 const commandTimeout = 4 * time.Second
@@ -68,9 +57,7 @@ func NewWithPath(path string) *Collector {
 	return c
 }
 
-// Supported reports whether LLDP is usable. lldpcli must exist AND the LLDP
-// daemon must be running; a present binary with no daemon yields no neighbours
-// and no error.
+// Supported checks for the reader. Failure to reach lldpd is reported at collection time.
 func (c *Collector) Supported() bool {
 	if c.lldpPath != "" {
 		return true
@@ -83,10 +70,10 @@ func (c *Collector) Sources() []string {
 	if c.lldpPath != "" {
 		return []string{"file:" + c.lldpPath}
 	}
-	return []string{"lldpcli show neighbors -f json"}
+	return []string{"lldpcli -f json show neighbors details"}
 }
 
-// Collect reads the LLDP neighbours and returns one observation per neighbour.
+// Collect returns the advertised identity and link for each LLDP neighbour.
 //
 // A neighbour with no chassis ID or no port is still reported: the local
 // interface it was seen on is itself useful information.
@@ -102,12 +89,10 @@ func (c *Collector) Collect(ctx context.Context) ([]discovery.Result, error) {
 	}
 	neighbours, perr := ParseLLDPJSON(data)
 	if perr != nil {
-		// Unparseable output is not a hard failure: lldpcli may print a
-		// warning banner before the JSON.
-		return discovery.EmptyResults(), nil //nolint:nilerr // nothing to report
+		return nil, discovery.CollectError(c.Name(), perr)
 	}
 
-	var out []discovery.Result
+	out := discovery.EmptyResults()
 	for _, n := range neighbours {
 		if n.ChassisMAC == "" && n.ChassisID == "" && n.PortID == "" {
 			continue
@@ -126,11 +111,10 @@ func (c *Collector) Collect(ctx context.Context) ([]discovery.Result, error) {
 		}
 		out = append(out, *r)
 
-		// A link observation: this is the confirmed physical relation.
+		// Only the topology engine can match this peer to a local port.
 		link := &discovery.LinkObservation{
-			LocalMAC:   n.ChassisMAC,
+			RemoteMAC:  n.ChassisMAC,
 			Interface:  n.Interface,
-			Port:       n.PortID,
 			LinkType:   model.EdgeTypePhysicalLink,
 			Confidence: discovery.ConfidenceLLDP,
 			Extra: map[string]string{
@@ -138,9 +122,11 @@ func (c *Collector) Collect(ctx context.Context) ([]discovery.Result, error) {
 				"system_name":  n.SystemName,
 				"manufacturer": n.Manufacturer,
 				"port_desc":    n.PortDescription,
+				"port_id":      n.PortID,
+				"capabilities": strings.Join(n.Capabilities, ","),
 			},
 		}
-		out = append(out, *withLink(discovery.NewResult(discovery.ResultLink, model.SourceLLDP, now), link))
+		out = append(out, discovery.Result{Kind: discovery.ResultLink, Source: model.SourceLLDP, ObservedAt: now, Link: link})
 	}
 	return out, nil
 }
@@ -148,29 +134,18 @@ func (c *Collector) Collect(ctx context.Context) ([]discovery.Result, error) {
 // readLLDP returns the raw lldpcli output.
 func (c *Collector) readLLDP(ctx context.Context) ([]byte, error) {
 	if c.lldpPath != "" {
-		data, _, err := discovery.ReadFileCapped(c.lldpPath, 0)
+		data, ok, err := discovery.ReadFileCapped(c.lldpPath, 0)
 		if err != nil {
 			return nil, fmt.Errorf("lldp: read %s: %w", c.lldpPath, err)
 		}
+		if !ok {
+			return nil, discovery.ErrNotSupported
+		}
 		return data, nil
 	}
-	out, err := discovery.RunCommand(ctx, discovery.ExecConfig{Timeout: commandTimeout},
-		cmdLLDPCli, "show", "neighbors", "-f", "json")
-	if err != nil {
-		if strings.Contains(err.Error(), discovery.ErrNotSupported.Error()) {
-			c.SetSupported(false)
-			return nil, err
-		}
-		// lldpcli exits non-zero when there are no neighbours at all. That is
-		// a normal outcome, not an error.
-		return out, nil //nolint:nilerr // no neighbours is a normal outcome
-	}
-	return out, nil
+	return discovery.RunCommand(ctx, discovery.ExecConfig{Timeout: commandTimeout},
+		cmdLLDPCli, "-f", "json", "show", "neighbors", "details")
 }
-
-// ---------------------------------------------------------------------------
-// parsing
-// ---------------------------------------------------------------------------
 
 // Neighbour is one LLDP neighbour entry.
 type Neighbour struct {
@@ -188,117 +163,143 @@ type Neighbour struct {
 	SystemName string
 	// Manufacturer is the neighbour's advertised manufacturer.
 	Manufacturer string
+	// Capabilities are the enabled functions advertised by the chassis.
+	Capabilities []string
 }
 
-// rawLLDP is the lldpcli JSON envelope: a "lldp" object keyed by interface,
-// where each interface holds a map of neighbours.
-type rawLLDP struct {
-	LLDP map[string]rawInterface `json:"lldp"`
+type identifier struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
 }
 
-type rawInterface struct {
-	Interface map[string]rawNeighbour `json:"interface"`
+type capability struct {
+	Type    string `json:"type"`
+	Enabled bool   `json:"enabled"`
 }
 
-type rawNeighbour struct {
-	Chassis []rawChassis `json:"chassis"`
-	Port    []rawPort    `json:"port"`
+type chassis struct {
+	ID           identifier            `json:"id"`
+	Name         string                `json:"name"`
+	Manufacturer string                `json:"manufacturer"`
+	Capabilities oneOrMany[capability] `json:"capability"`
 }
 
-type rawChassis struct {
-	ID struct {
-		Type  string `json:"type"`
-		Value string `json:"value"`
-	} `json:"id"`
-	Name         string `json:"name"`
-	Descr        string `json:"descr"`
-	Manufacturer string `json:"manufacturer"`
-	// Some lldpd versions nest the manufacturer under "mgmt-ip" siblings.
-	MgmtIP []string `json:"mgmt-ip"`
+type port struct {
+	ID    identifier `json:"id"`
+	Descr string     `json:"descr"`
 }
 
-type rawPort struct {
-	ID struct {
-		Type  string `json:"type"`
-		Value string `json:"value"`
-	} `json:"id"`
-	Descr string `json:"descr"`
+type peer struct {
+	Via     string          `json:"via"`
+	Chassis json.RawMessage `json:"chassis"`
+	Port    oneOrMany[port] `json:"port"`
 }
 
-// ParseLLDPJSON parses the output of `lldpcli show neighbors -f json`.
-//
-// lldpcli nests the data three deep (lldp -> interface -> chassis/port) and
-// represents the identifiers as arrays of objects. The shape differs slightly
-// between lldpd versions, so every lookup is defensive: a missing chassis or
-// port is tolerated, and only the identifiers that are present are reported.
-func ParseLLDPJSON(data []byte) ([]Neighbour, error) {
-	if len(strings.TrimSpace(string(data))) == 0 {
-		return nil, nil
+// lldpcli -f json collapses single-element lists into objects.
+type oneOrMany[T any] []T
+
+// UnmarshalJSON normalizes a singleton or array from the lldpcli JSON writer.
+func (v *oneOrMany[T]) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '[' {
+		return json.Unmarshal(data, (*[]T)(v))
 	}
-	var raw rawLLDP
-	if err := json.Unmarshal(data, &raw); err != nil {
+	var item T
+	if err := json.Unmarshal(data, &item); err != nil {
+		return err
+	}
+	*v = []T{item}
+	return nil
+}
+
+// ParseLLDPJSON accepts lldpcli's interface and chassis name maps as well as
+// older snapshots keyed by interface directly under lldp.
+func ParseLLDPJSON(data []byte) ([]Neighbour, error) {
+	var root struct {
+		LLDP map[string]json.RawMessage `json:"lldp"`
+	}
+	if err := json.Unmarshal(data, &root); err != nil {
 		return nil, fmt.Errorf("lldp: parse json: %w", err)
 	}
-	var out []Neighbour
-	// Go randomises map iteration, so iterating raw.LLDP directly reports the
-	// same neighbours in a different order on every run. That flaps the topology
-	// view and makes reconciliation unstable, so both map levels are sorted.
-	ifaceNames := make([]string, 0, len(raw.LLDP))
-	for ifaceName := range raw.LLDP {
-		ifaceNames = append(ifaceNames, ifaceName)
+	if root.LLDP == nil {
+		return nil, fmt.Errorf("lldp: missing neighbour table")
 	}
-	sort.Strings(ifaceNames)
-	for _, ifaceName := range ifaceNames {
-		iface := raw.LLDP[ifaceName]
-		// The inner key is the neighbour's chassis name, not the interface.
-		neighbourKeys := make([]string, 0, len(iface.Interface))
-		for key := range iface.Interface {
-			neighbourKeys = append(neighbourKeys, key)
+	var out []Neighbour
+	if raw, ok := root.LLDP["interface"]; ok {
+		var tables oneOrMany[map[string]oneOrMany[peer]]
+		if err := json.Unmarshal(raw, &tables); err != nil {
+			return nil, err
 		}
-		sort.Strings(neighbourKeys)
-		for _, key := range neighbourKeys {
-			entry := iface.Interface[key]
-			n := Neighbour{Interface: ifaceName}
-			if len(entry.Chassis) > 0 {
-				ch := entry.Chassis[0]
-				n.ChassisID = ch.ID.Value
-				if strings.EqualFold(ch.ID.Type, "mac") {
-					n.ChassisMAC = normalizeMAC(ch.ID.Value)
+		for _, table := range tables {
+			for _, iface := range slices.Sorted(maps.Keys(table)) {
+				for _, entry := range table[iface] {
+					if err := entry.appendTo(&out, iface); err != nil {
+						return nil, err
+					}
 				}
-				n.SystemName = firstNonEmpty(ch.Name, ch.Descr)
-				n.Manufacturer = ch.Manufacturer
 			}
-			if len(entry.Port) > 0 {
-				p := entry.Port[0]
-				n.PortID = p.ID.Value
-				n.PortDescription = p.Descr
+		}
+		return out, nil
+	}
+	for _, iface := range slices.Sorted(maps.Keys(root.LLDP)) {
+		var legacy struct {
+			Interface map[string]peer `json:"interface"`
+		}
+		if err := json.Unmarshal(root.LLDP[iface], &legacy); err != nil {
+			return nil, err
+		}
+		for _, key := range slices.Sorted(maps.Keys(legacy.Interface)) {
+			if err := legacy.Interface[key].appendTo(&out, iface); err != nil {
+				return nil, err
 			}
-			out = append(out, n)
 		}
 	}
 	return out, nil
 }
 
-// normalizeMAC renders a MAC in lowercase colon form, or returns it unchanged.
-func normalizeMAC(v string) string {
-	v = strings.ToLower(strings.TrimSpace(v))
-	if len(v) != 17 {
-		return v
+func (entry peer) appendTo(out *[]Neighbour, iface string) error {
+	if entry.Via != "" && !strings.EqualFold(entry.Via, "LLDP") {
+		return nil
 	}
-	return v
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
+	var ch chassis
+	if len(entry.Chassis) > 0 {
+		var values oneOrMany[chassis]
+		if err := json.Unmarshal(entry.Chassis, &values); err != nil {
+			return err
+		}
+		if len(values) > 0 {
+			ch = values[0]
+		}
+		if ch.ID.Value == "" && entry.Chassis[0] == '{' {
+			var named map[string]chassis
+			if err := json.Unmarshal(entry.Chassis, &named); err != nil {
+				return err
+			}
+			// Multiple chassis without a port mapping would be ambiguous.
+			if len(named) != 1 {
+				return nil
+			}
+			for name, info := range named {
+				ch = info
+				if ch.Name == "" {
+					ch.Name = name
+				}
+			}
 		}
 	}
-	return ""
-}
-
-// withLink attaches a link observation to a result and returns it.
-func withLink(r *discovery.Result, o *discovery.LinkObservation) *discovery.Result {
-	r.Link = o
-	return r
+	n := Neighbour{Interface: iface, ChassisID: ch.ID.Value, SystemName: ch.Name, Manufacturer: ch.Manufacturer}
+	if strings.EqualFold(ch.ID.Type, "mac") {
+		n.ChassisMAC = parsers.StationMAC(ch.ID.Value)
+	}
+	for _, cap := range ch.Capabilities {
+		if cap.Enabled {
+			n.Capabilities = append(n.Capabilities, strings.ToLower(cap.Type))
+		}
+	}
+	slices.Sort(n.Capabilities)
+	if len(entry.Port) > 0 {
+		n.PortID = entry.Port[0].ID.Value
+		n.PortDescription = entry.Port[0].Descr
+	}
+	*out = append(*out, n)
+	return nil
 }

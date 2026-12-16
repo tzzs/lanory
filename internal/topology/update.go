@@ -152,6 +152,11 @@ func (u *UpdateEngine) Update(ctx context.Context, summary *discovery.RunSummary
 		// happens once per device rather than once per result.
 		batch := newObservationBatch(summary.Results, at)
 		res.Observations = len(summary.Results)
+		// Only an actual, completed read can disprove old relationships.
+		// Legacy full-snapshot callers without a run list supply FDB data.
+		batch.completed[model.CollectorBridgeFDB] = summary.Completed(model.CollectorBridgeFDB) || (summary.Collectors == nil && !summary.Cancelled)
+		batch.completed[model.CollectorWireless] = summary.Completed(model.CollectorWireless)
+		batch.completed[model.CollectorLLDP] = summary.Completed(model.CollectorLLDP)
 
 		if err := u.applyInterfaces(ctx, batch, res); err != nil {
 			res.Errors = append(res.Errors, err)
@@ -210,7 +215,9 @@ type observationBatch struct {
 	generic    []discovery.Result
 
 	// byMAC collects everything known about one MAC address.
-	byMAC map[string]*macFacts
+	byMAC     map[string]*macFacts
+	completed map[string]bool
+	observed  map[edgeObservation]bool
 
 	// host is the local machine's self description, when a collector supplied one.
 	host *hostFacts
@@ -227,6 +234,8 @@ type observationBatch struct {
 // macFacts is everything the run learned about a single MAC.
 type macFacts struct {
 	MAC      string
+	Vendor   string
+	Hint     model.DeviceType
 	Hostname string
 	ClientID string
 	Router   bool
@@ -321,6 +330,8 @@ type ipFacts struct {
 
 // macPort is one (bridge, port, speed) observation.
 type macPort struct {
+	Kind      model.EdgeType
+	Raw       string
 	Bridge    string
 	Port      string
 	SpeedMbps int
@@ -341,14 +352,29 @@ type evidenceLine struct {
 // newObservationBatch groups the results.
 func newObservationBatch(results []discovery.Result, at time.Time) *observationBatch {
 	b := &observationBatch{
-		byMAC: map[string]*macFacts{},
-		byIP:  map[string]*ipFacts{},
-		at:    at,
+		byMAC:     map[string]*macFacts{},
+		completed: map[string]bool{},
+		observed:  map[edgeObservation]bool{},
+		byIP:      map[string]*ipFacts{},
+		at:        at,
 	}
 	for _, r := range results {
 		switch {
 		case r.Interface != nil:
 			b.interfaces = append(b.interfaces, *r.Interface)
+		case r.Address != nil && r.Source == model.SourceSSDP:
+			a := r.Address
+			if a.Address == "" || r.Attributes["service"] == "" {
+				continue
+			}
+			f := b.ip(a.Address, r.Source, nonzero(r.ObservedAt, at))
+			f.Family = a.Family
+			f.Interface = a.Interface
+			f.Evidence = append(f.Evidence, evidenceLine{
+				Collector: model.CollectorSSDP, EvidenceType: "ssdp",
+				Raw:        fmt.Sprintf("%s dev %s NOTIFY %s", a.Address, a.Interface, r.Attributes["service"]),
+				ObservedAt: nonzero(r.ObservedAt, at),
+			})
 		case r.Address != nil:
 			b.addresses = append(b.addresses, *r.Address)
 			if r.Address.MAC != "" {
@@ -406,6 +432,7 @@ func newObservationBatch(results []discovery.Result, at time.Time) *observationB
 			if r.FDBEntry.MAC != "" {
 				f := b.mac(r.FDBEntry.MAC, r.Source, r.ObservedAt)
 				f.Ports = append(f.Ports, macPort{
+					Kind:      model.EdgeTypeObservedMACPort,
 					Bridge:    r.FDBEntry.Bridge,
 					Port:      r.FDBEntry.Port,
 					VLANID:    r.FDBEntry.VLANID,
@@ -445,33 +472,9 @@ func newObservationBatch(results []discovery.Result, at time.Time) *observationB
 			}
 		case r.Link != nil:
 			b.links = append(b.links, *r.Link)
-			if r.Link.RemoteMAC != "" {
-				f := b.mac(r.Link.RemoteMAC, r.Source, r.ObservedAt)
-				if r.Link.Port != "" {
-					f.Ports = append(f.Ports, macPort{
-						Bridge:   r.Link.Interface,
-						Port:     r.Link.Port,
-						Source:   r.Source,
-						Observed: nonzero(r.ObservedAt, at),
-					})
-				}
-			}
+			b.addLocalLink(r)
 		default:
 			b.generic = append(b.generic, r)
-			// LLDP and mDNS generic results carry a chassis MAC in their
-			// attributes; pick it up so those sources contribute to the device.
-			if mac := r.Attributes["chassis_mac"]; mac != "" {
-				f := b.mac(mac, r.Source, r.ObservedAt)
-				if name := r.Attributes["system_name"]; name != "" {
-					f.Hostname = name
-				}
-				f.addEvidence(evidenceLine{
-					Collector:    collectorFor(r.Source),
-					EvidenceType: "lldp",
-					Raw:          fmt.Sprintf("%s chassis %s port %s", mac, r.Attributes["chassis_id"], r.Attributes["port_id"]),
-					ObservedAt:   nonzero(r.ObservedAt, at),
-				})
-			}
 			if host := r.Attributes["hostname"]; host != "" {
 				if mac := r.Attributes["mac"]; mac != "" {
 					b.mac(mac, r.Source, r.ObservedAt).Hostname = host

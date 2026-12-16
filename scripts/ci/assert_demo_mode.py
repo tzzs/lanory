@@ -38,6 +38,15 @@ def snapshot(base, version):
     edges = topology["edges"]
     assert topology["nodes"] and edges
     assert all(edge["discovery_source"] == "demo" for edge in edges)
+    export = get("topology/export")
+    assert export["demo"] and len(export["edges"]) == len(edges)
+    assert len(export["nodes"]) == len(topology["nodes"])
+    assert not get("topology/agents")
+    preview = request(base + "/api/v1/topology/import", data=json.dumps(export).encode(),
+                      headers={"X-Requested-With": "XMLHttpRequest", "Content-Type": "application/json"})
+    assert json.loads(preview) == export
+    traffic = get("monitoring/traffic?interface=eth1&range=24h")
+    assert traffic["demo_mode"] and not traffic["enabled"] and not traffic["points"]
     events = get("events")["events"]
     assert events and all(event["evidence"] == "demo dataset" for event in events)
     return [sorted(row["id"] for row in rows) for rows in (devices, edges, events)]

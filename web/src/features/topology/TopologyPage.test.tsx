@@ -13,7 +13,7 @@ import type { Topology } from '@/types/api'
  * recipe rather than of computed layout, because jsdom applies no CSS:
  *
  *  1. React Flow's controls and minimap stay light in the dark theme. React
- *     Flow v12 themes them from the `colorMode` prop, so the page has to pass
+ *     Flow v13 themes them from the `className` prop, so the page has to pass
  *     the *resolved* app theme (the store holds light/dark/system and the app
  *     puts `dark` on <html>); React Flow's own 'system' watches a different
  *     class and would disagree. The panels' icon colour has to come from a
@@ -103,8 +103,8 @@ vi.mock('@xyflow/react', async () => {
   const actual = await vi.importActual<typeof import('@xyflow/react')>('@xyflow/react')
   return {
     ...actual,
-    ReactFlow: ({ children, colorMode }: { children?: React.ReactNode; colorMode?: string }) => (
-      <div data-testid="react-flow" data-color-mode={colorMode}>
+    ReactFlow: ({ children, className }: { children?: React.ReactNode; className?: string }) => (
+      <div data-testid="react-flow" data-color-mode={className}>
         {children}
       </div>
     ),

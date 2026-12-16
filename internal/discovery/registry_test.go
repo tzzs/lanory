@@ -369,3 +369,22 @@ func TestRunAllHelper(t *testing.T) {
 		t.Fatalf("expected only b to fail, got %v", errs)
 	}
 }
+
+func TestOptionalLinkCollectorsRequireOptIn(t *testing.T) {
+	cfg := config.Default()
+	for _, name := range []string{model.CollectorSSDP, model.CollectorWireless, model.CollectorLLDP} {
+		r := NewRegistry(cfg)
+		collector := newFake(name, true)
+		r.Register(collector)
+		r.Run(t.Context())
+		r.Run(t.Context(), name)
+		if collector.calls.Load() != 0 {
+			t.Errorf("%s ran without opt-in", name)
+		}
+		r.SetEnabled(name, true)
+		r.Run(t.Context(), name)
+		if collector.calls.Load() != 1 {
+			t.Errorf("%s failed to run after opt-in", name)
+		}
+	}
+}

@@ -354,3 +354,19 @@ func TestShouldSkipRules(t *testing.T) {
 func writeFile(path, content string) error {
 	return os.WriteFile(path, []byte(content), 0o600)
 }
+
+func TestAbsentAndEmptyFDBRemainDistinct(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fdb")
+	c := NewWithPath(path)
+	results, err := c.Collect(t.Context())
+	if err != nil || results != nil {
+		t.Fatal("missing source must not retire existing links")
+	}
+	if err := writeFile(path, ""); err != nil {
+		t.Fatal(err)
+	}
+	results, err = c.Collect(t.Context())
+	if err != nil || results == nil || len(results) != 0 {
+		t.Fatal("complete empty table must retire stale links")
+	}
+}

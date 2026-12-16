@@ -22,12 +22,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=lanory
-PKG_VERSION:=0.1.7
+PKG_VERSION:=0.2.0
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_LICENSE_FILES:=LICENSE
 PKG_MAINTAINER:=Lanory contributors
-PKG_HOMEPAGE:=https://github.com/lanory/lanory
+PKG_HOMEPAGE:=https://github.com/tzzs/lanory
 
 # The Go build is done by the Go package infrastructure (golang.mk), which is
 # what OpenWrt uses for Go packages. It cross compiles with the target
@@ -41,7 +41,7 @@ PKG_USE_MIPS16:=0
 # The upstream source lives one level above this Makefile (the repository root).
 # When building from a tarball, set PKG_SOURCE/PKG_SOURCE_URL instead.
 PKG_SOURCE_PROTO:=git
-PKG_SOURCE_URL:=https://github.com/lanory/lanory.git
+PKG_SOURCE_URL:=https://github.com/tzzs/lanory.git
 PKG_SOURCE_VERSION:=HEAD
 PKG_SOURCE_SUBDIR:=$(PKG_NAME)-$(PKG_VERSION)
 
@@ -57,7 +57,7 @@ include $(INCLUDE_DIR)/golang.mk
 #
 # Lanory reads the router's own state, so the commands and files it depends on
 # must be present:
-#   - iproute2-ip-full: `ip -j link`, `ip -j neigh`, `ip -j addr`
+#   - ip-full: `ip -j link`, `ip -j neigh`, `ip -j addr`
 #   - bridge:           `bridge -j fdb show`
 #   - ubus + libubox:   `ubus call network.interface dump` (OpenWrt 21+ uses ubus)
 #   - jshn:             ubus JSON helpers used by the init script fallback
@@ -71,8 +71,8 @@ define Package/lanory
   CATEGORY:=Network
   SUBMENU:=Network Monitoring
   TITLE:=Home network topology visualisation and monitoring
-  URL:=https://github.com/lanory/lanory
-  DEPENDS:=+libc +iproute2-ip-full +bridge +ubus +libubox +libjson-c +ca-bundle
+  URL:=https://github.com/tzzs/lanory
+  DEPENDS:=+libc +ip-full +ip-bridge +ubus +ca-bundle
   # No PKGARCH here on purpose. The package ships a compiled Go binary, so its
   # architecture is the target's, not "all". Declaring PKGARCH:=all would let a
   # build for x86_64 be installed on an aarch64 router, which fails at exec time
