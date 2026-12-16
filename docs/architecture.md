@@ -88,14 +88,14 @@ hardware or a real build system — which, for packaging, it has not been.
 | REST + SSE API | `internal/api` | implemented | route tests |
 | Static frontend embedding | `internal/api` | implemented | SPA fallback tests |
 | Frontend | `web/` | implemented | typecheck + unit tests |
-| Demo Mode | `internal/demo` | implemented | 25 tests incl. idempotency |
+| Demo Mode | `internal/demo` | implemented | idempotency, interruption and restart tests |
 | Generic router adapter | `internal/adapters/generic` | implemented | HTTP test server |
 | Xiaomi router adapter | `internal/adapters/xiaomi` | implemented | fake device; **no real hardware** |
 | Adapter registry | `internal/adapters/registry` | implemented | isolation tests |
 | OpenWrt package | `packaging/openwrt` | direct `.ipk`/`.apk` packages built and format-checked | OpenWrt SDK build, device installation and runtime are not verified; see `packaging/openwrt/README.md` |
 | LuCI companion | `packaging/openwrt/luci-app-lanory` | **built** | `make packages-luci`; ACL + menu.d verified, never rendered by a real LuCI |
-| systemd unit | `packaging/linux` | **configured, unverified** | no Linux host |
-| CI | `.github/workflows/ci.yml` | configured, never run on GitHub | — |
+| systemd unit | `packaging/linux` | unit checked in CI | service start and upgrade need a Linux host |
+| CI | `.github/workflows/ci.yml` | active | [baseline run](https://github.com/tzzs/lanory/actions/runs/48116072694), [acceptance matrix](acceptance.md) |
 
 Two further honest notes:
 
@@ -163,7 +163,7 @@ reachable" says nothing about whether the printer is on.
 Handlers never compute network state on the fly except for the topology, which is
 derived from stored rows. The overview endpoint aggregates: device counters,
 interface statuses, logical networks, anomalies, recent events. It reads the
-demo flag from the configuration (`demo.enabled`, set by `LANORY_DEMO_MODE`)
+effective demo flag from startup configuration or a persisted sample marker
 and sets `Overview.DemoMode`, so a UI that shows simulated data always has the
 flag to badge it.
 
@@ -259,7 +259,7 @@ that:
 | WAL, `synchronous=NORMAL`, `wal_autocheckpoint=256` | fewer fsyncs per write; a power loss can lose the last transaction, never corrupt the database |
 | batch writes per discovery run (default 10 min) | one transaction per run instead of one per row |
 | evidence truncated at 4 KiB | raw `ip`/`bridge` output stays small |
-| retention pruning (`retention_days`, default 30) | probe results and events do not grow forever |
+| retention pruning (`retention_days`, default 30) | scheduled for probe results, event and evidence deletion methods still need scheduling |
 | no log file by default | `/var/log` is tmpfs on OpenWrt; a rotating file on flash wears it out |
 
 The database file plus its WAL is the only persistent state. Copying

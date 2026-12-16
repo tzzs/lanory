@@ -84,7 +84,7 @@ ssh root@192.168.100.1 "uci set lanory.main.enabled='1' && \
 
 Then <http://192.168.100.1:8787/>. The direct packager names service APKs as
 `<openwrt-arch>-lanory-<version>.apk`, for example
-`aarch64_generic-lanory-<version>.apk`; the version is the one in the Makefile.
+`aarch64_generic-lanory-<version>.apk`; the default version comes from the root VERSION file.
 On older OpenWrt releases, the compatibility package is
 `lanory_<version>_aarch64_generic.ipk` and is installed with `opkg install`; this
 is not the default path for OpenWrt 25.x / iStoreOS.

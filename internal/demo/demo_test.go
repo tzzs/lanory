@@ -2,7 +2,6 @@ package demo
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -873,52 +872,6 @@ func TestProviderActiveReflectsDatabase(t *testing.T) {
 	}
 }
 
-// TestSeedForCI seeds a database at $LANORY_CI_SEED_DB when the variable is set.
-//
-// The CI integration job needs a database that already holds the demo dataset so
-// it can start the real binary against it and assert, over HTTP, that every
-// device and edge is labelled. The wiring from cmd/lanory to demo is a one-liner
-// in a package this one does not own, so the job seeds the database through the
-// loader instead of relying on a flag it cannot yet observe.
-//
-// The test is skipped in a normal `go test ./...` run, and it still asserts the
-// real behaviour (idempotency) because it loads twice.
-func TestSeedForCI(t *testing.T) {
-	path := os.Getenv("LANORY_CI_SEED_DB")
-	if path == "" {
-		t.Skip("LANORY_CI_SEED_DB is not set")
-	}
-	db, err := database.Open(path)
-	if err != nil {
-		t.Fatalf("open %s: %v", path, err)
-	}
-	defer db.Close()
-	store := database.NewStore(db)
-
-	first, err := Load(store, Options{})
-	if err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	second, err := Load(store, Options{})
-	if err != nil {
-		t.Fatalf("re-seed: %v", err)
-	}
-	if len(first.DeviceIDs) != len(second.DeviceIDs) {
-		t.Fatalf("seed is not idempotent: %d then %d devices", len(first.DeviceIDs), len(second.DeviceIDs))
-	}
-	_, total, err := store.ListDevices(database.DeviceFilter{IncludeHidden: true, Limit: 500})
-	if err != nil {
-		t.Fatalf("list devices: %v", err)
-	}
-	if total != len(demoDevices) {
-		t.Fatalf("seeded %d devices, want %d", total, len(demoDevices))
-	}
-	if !IsDemo(store) {
-		t.Fatal("seeded database is not flagged as demo data")
-	}
-	t.Logf("seeded %s: %d devices, %d edges, %d probes", path, total, len(first.EdgeIDs), len(first.ProbeIDs))
-}
-
 // TestDemoEdgesAreSelfConsistent guards the topology invariants of the sample
 // dataset: no edge may link a device to itself, and a user-asserted relation must
 // be marked user-confirmed and locked so automatic discovery cannot silently
@@ -941,3 +894,26 @@ func TestDemoEdgesAreSelfConsistent(t *testing.T) {
 
 // model_edgeConfidenceManual is the confidence a user-asserted relation carries.
 const model_edgeConfidenceManual = 1.0
+
+func TestInterruptedLoadRetainsDemoMarker(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.DB().Exec(`CREATE TRIGGER interrupt_seed BEFORE INSERT ON device_sources
+		BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(s, Options{}); err == nil {
+		t.Fatal("expected interrupted seed")
+	}
+	if !IsDemo(s) {
+		t.Fatal("partial demo data must never be mistaken for live data")
+	}
+	if _, err := s.DB().Exec("DROP TRIGGER interrupt_seed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(s, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := counts(t, s)["devices"]; got != len(demoDevices) {
+		t.Fatalf("got %d devices after retry, want %d", got, len(demoDevices))
+	}
+}

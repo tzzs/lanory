@@ -7,6 +7,10 @@ Documentation=https://github.com/lanory/lanory
 After=network-pre.target network.target network-online.target
 Wants=network-online.target
 
+# Never give up restarting: a router service that stopped after 5 crashes would
+# silently disappear from the UI.
+StartLimitIntervalSec=0
+
 [Service]
 Type=simple
 # The binary is a single static Go executable: API, SSE and the embedded
@@ -14,15 +18,8 @@ Type=simple
 ExecStart=/usr/bin/lanory --config /etc/lanory/config.yaml
 WorkingDirectory=/var/lib/lanory
 
-# Reload regenerates nothing: the same behaviour as `systemctl restart`, which is
-# what docs/deployment.md tells the user to run after editing the YAML.
-ExecReload=/bin/kill -HUP $MAINPID
-
 Restart=on-failure
 RestartSec=5
-# Never give up restarting: a router service that stopped after 5 crashes would
-# silently disappear from the UI.
-StartLimitIntervalSec=0
 
 # Graceful shutdown: the API stops accepting, SSE clients are closed, the SQLite
 # WAL is checkpointed.

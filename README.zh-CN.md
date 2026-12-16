@@ -45,6 +45,8 @@ Internet
        └── eth3  LAN   NO-CARRIER
 ```
 
+[开发进度、功能验收矩阵与自动发版流程](docs/acceptance.md)
+
 ## 功能
 
 | | 功能 | 状态 |
@@ -80,7 +82,7 @@ Internet
 | **设备** | 可搜索表格，按类型 / 状态 / 来源 / 接口筛选；详情面板含地址、身份、关联连线、探测结果与原始证据 |
 | **网络监控** | 每个探测目标的延迟与丢包、接口链路状态、历史曲线 |
 | **事件记录** | 可筛选的时间线（`device.online`、`link.down`、`speed.changed` …） |
-| **设置** | 采集器开关、间隔、保留期限、适配器凭据、Demo 模式开关 |
+| **设置** | 采集器状态、调度间隔、探测历史保留期限、拓扑默认值、认证状态 |
 
 想两分钟内看到全部内容，直接跑下面的 Demo 模式。如果要给项目页配图，请从
 Demo 模式的实例截图——那里的数据被明确标注为模拟数据。
@@ -94,11 +96,12 @@ Demo 模式的实例截图——那里的数据被明确标注为模拟数据。
 
 ```sh
 # 在你的电脑上：交叉编译并打包所有架构
+npm ci --prefix web
 make release     # dist/lanory-linux-{amd64,arm64,armv7,386}
 make packages    # dist/packages/*.ipk + *.apk，全程不涉及 SDK
 make package-check
 
-# 生成的服务 APK 文件名如下（版本号来自 Makefile）：
+# 生成的服务 APK 文件名如下（版本号来自 VERSION）：
 #   x86_64-lanory-<version>.apk
 #   aarch64_generic-lanory-<version>.apk
 #   arm_cortex-a7_neon-vfpv4-lanory-<version>.apk
@@ -137,6 +140,8 @@ SDK 路线也一并写进了文档。
 ### 普通 Linux（systemd）
 
 ```sh
+npm ci --prefix web
+make webapp
 CGO_ENABLED=0 go build -trimpath -o lanory ./cmd/lanory
 sudo install -Dm0755 lanory /usr/bin/lanory
 sudo install -Dm0644 packaging/linux/lanory.service /etc/systemd/system/
@@ -151,10 +156,12 @@ sudo systemctl enable --now lanory
 网络访问。
 
 ```sh
+npm ci --prefix web
 make demo
 # 或者手动：
-LANORY_DEMO_MODE=true LANORY_DATABASE_PATH=/tmp/lanory-demo.db \
-  go run ./cmd/lanory
+npm run build --prefix web
+LANORY_SERVER_HOST=127.0.0.1 LANORY_DEMO_MODE=true LANORY_DATABASE_PATH=/tmp/lanory-demo.db \
+  go run ./cmd/lanory --web-dir web/dist
 ```
 
 然后打开 <http://127.0.0.1:8787/>。

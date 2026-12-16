@@ -199,6 +199,13 @@ func (e *Engine) Start(ctx context.Context) error {
 	e.stopLink = stop
 	e.mu.Unlock()
 
+	// Turning off automatic checks must not disable history retention.
+	if !e.cfg.Monitoring.Enabled {
+		e.wg.Add(1)
+		go e.retentionLoop(runCtx)
+		return nil
+	}
+
 	if err := e.reload(runCtx); err != nil {
 		e.mu.Lock()
 		e.running = false
@@ -292,7 +299,7 @@ func (e *Engine) Reload(ctx context.Context) error {
 	running := e.running
 	lifeCtx := e.lifeCtx
 	e.mu.Unlock()
-	if !running || lifeCtx == nil {
+	if !running || lifeCtx == nil || !e.cfg.Monitoring.Enabled {
 		return nil
 	}
 	return e.reload(lifeCtx)

@@ -289,6 +289,14 @@ address is a `400` with `details.target`.
 `GET /api/v1/settings` → `{"settings": {key: value, ...}}`
 `PATCH /api/v1/settings` body `{"discovery.enabled": true, "monitoring.interval": "60s"}` → `200` `{"settings": {...}}`
 
+PATCH only changed values. Discovery and monitoring schedules, automatic probe
+defaults, topology options and probe history retention are validated before a
+single transaction. They take effect on restart. Existing probe targets keep
+their own parameters. Intervals accept whole seconds from 5s to 24h, timeouts
+from 1s to 60s. Authentication, logging, Demo Mode and runtime statistics are
+read-only here. Unknown or invalid settings return 400. In Demo Mode both manual
+discovery and manual probe execution return 403.
+
 ## Realtime (SSE)
 
 `GET /api/v1/events/stream` — `text/event-stream`, one JSON object per `data:` frame.

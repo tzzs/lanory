@@ -763,3 +763,43 @@ func TestStatusPreservesInterfaceRole(t *testing.T) {
 		t.Fatalf("monitoring summary role = %q, want wan", got.Role)
 	}
 }
+
+func TestDisabledMonitoringOnlyRunsRetention(t *testing.T) {
+	s := testStore(t)
+	p := newProbe(t, s, model.ProbeTarget{
+		Name: "manual", Kind: model.ProbeKindDevice, Target: "127.0.0.1", Port: 1,
+		Protocol: model.ProbeTCP, Interval: 60, Timeout: 1, Enabled: true,
+		FailureThreshold: 1, RecoverConfirm: 1,
+	})
+	if err := s.SaveProbeResult(&model.ProbeResult{
+		ProbeID: p.ID, Timestamp: time.Now().UTC().AddDate(0, 0, -40), Success: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := engineCfg()
+	cfg.Monitoring.Enabled = false
+	cfg.RetentionCheck = 10 * time.Millisecond
+	e := NewEngine(s, nil, nil, nil, cfg)
+	if err := e.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer e.Shutdown(context.Background())
+	e.mu.Lock()
+	n := len(e.jobs)
+	e.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("disabled monitoring scheduled %d probes", n)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		rows, err := s.RecentProbeResults(p.ID, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("old probe results survived the retention check")
+}

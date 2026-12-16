@@ -48,6 +48,10 @@ func (a *App) handleDiscoveryCollectors(w http.ResponseWriter, r *http.Request) 
 // unauthenticated scan of the whole internet is exactly what the guard exists
 // to prevent.
 func (a *App) handleStartScan(w http.ResponseWriter, r *http.Request) {
+	if a.demoMode() {
+		forbidden(w, "live network operations are disabled in demo mode")
+		return
+	}
 	var body ScanRequest
 	if err := decodeJSON(r, &body); err != nil {
 		badRequestFrom(w, err)
@@ -468,6 +472,10 @@ func (a *App) handleDeleteProbe(w http.ResponseWriter, r *http.Request) {
 // endpoint answers 501 rather than reporting a fake result; production injects
 // the real engine.
 func (a *App) handleRunProbe(w http.ResponseWriter, r *http.Request) {
+	if a.demoMode() {
+		forbidden(w, "live network operations are disabled in demo mode")
+		return
+	}
 	id, err := pathID(r, "id")
 	if err != nil {
 		badRequest(w, err.Error())

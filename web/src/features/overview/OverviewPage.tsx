@@ -194,7 +194,7 @@ export function OverviewPage() {
         actions={
           <Button
             variant="primary"
-            disabled={startScan.isPending || discovery.data?.running}
+            disabled={data.demo_mode || startScan.isPending || discovery.data?.running}
             onClick={() => startScan.mutate({}, { onSuccess: () => void discovery.refetch() })}
           >
             {startScan.isPending || discovery.data?.running ? t('discovery.scanning') : t('discovery.scan')}

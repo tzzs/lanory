@@ -1,5 +1,6 @@
 import { Activity, Play } from 'lucide-react'
 import { t, translateReason } from '@/i18n'
+import { useUIStore } from '@/stores/ui'
 import { useMonitoring, useRunProbe } from '@/hooks/useApi'
 import {
   Card,
@@ -91,6 +92,7 @@ function cn2(warn: boolean, base: string): string {
 function ProbeRow({ status }: { status: ProbeStatus }) {
   const { probe, loss_pct, avg_latency_ms } = status
   const run = useRunProbe()
+  const demoMode = useUIStore((s) => s.demoMode)
 
   return (
     <TR>
@@ -117,7 +119,7 @@ function ProbeRow({ status }: { status: ProbeStatus }) {
         <Button
           size="sm"
           variant="ghost"
-          disabled={run.isPending}
+          disabled={demoMode || run.isPending}
           onClick={() => run.mutate(probe.id)}
           aria-label={t('monitoring.run_now')}
         >

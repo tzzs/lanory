@@ -98,6 +98,12 @@ func Load(store *database.Store, opts Options) (*Demo, error) {
 		}
 	}
 
+	// A crash during seeding must leave the database recognisable as
+	// simulated before any sample rows become visible.
+	if err := store.SetSetting(SettingDemoMode, "1"); err != nil {
+		return nil, fmt.Errorf("demo: setting %s: %w", SettingDemoMode, err)
+	}
+
 	d := &Demo{Seed: seed, LoadedAt: now}
 
 	routerID := demoDevices[0].ID
@@ -485,9 +491,6 @@ func Load(store *database.Store, opts Options) (*Demo, error) {
 	}
 
 	// --- settings ---------------------------------------------------------
-	if err := store.SetSetting(SettingDemoMode, "1"); err != nil {
-		return nil, fmt.Errorf("demo: setting %s: %w", SettingDemoMode, err)
-	}
 	if err := store.SetSetting(SettingDemoSeed, seed); err != nil {
 		return nil, fmt.Errorf("demo: setting %s: %w", SettingDemoSeed, err)
 	}

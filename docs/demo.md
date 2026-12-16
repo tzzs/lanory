@@ -21,10 +21,12 @@ is what the automated tests assert against.
 
 ```sh
 # Makefile target (builds the frontend, then runs the binary in demo mode)
+npm ci --prefix web
 make demo
 
 # or directly
-LANORY_DEMO_MODE=true LANORY_DATABASE_PATH=/tmp/lanory-demo.db go run ./cmd/lanory
+npm run build --prefix web
+LANORY_SERVER_HOST=127.0.0.1 LANORY_DEMO_MODE=true LANORY_DATABASE_PATH=/tmp/lanory-demo.db go run ./cmd/lanory --web-dir web/dist
 ```
 
 Then open <http://127.0.0.1:8787/>.
@@ -72,16 +74,16 @@ individual device cards.
 
 ### 3. CI enforces it end to end
 
-The `integration` job builds the real binary with the real frontend, seeds
-Demo-tagged rows into a database with `TestSeedForCI`, then starts the service with
-Demo Mode disabled. `scripts/ci/assert_demo_mode.py` checks that:
+The `integration` job runs the same amd64 executable used for packaging.
+It starts with `--demo` on an empty temporary database, repeats the start,
+then opens the same database without the flag. The persisted marker keeps
+the last start in Demo Mode. The service refuses to seed over existing live
+devices. Monitoring uses stored samples, and manual scan and probe requests
+return 403. To return to a live network, choose a separate database.
 
-- every device in `/devices` lists `demo` in `discovery_sources`;
-- every edge in `/topology` has `discovery_source == "demo"`;
-- the device count is non-zero and the topology has edges and events.
-
-This job verifies persisted Demo data and API visibility; it does not assert that
-`health.demo_mode` or `overview.demo_mode` is true.
+`scripts/ci/assert_demo_mode.py` checks both API flags, the embedded standalone
+and LuCI routes and assets, interface consistency, demo source markers,
+stable device, edge and event IDs, and a saved discovery interval after restart.
 
 ## The dataset
 
