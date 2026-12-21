@@ -40,8 +40,12 @@ export function hierarchy(input: Topology, interfaces: NetworkInterface[] = []) 
   const members = new Set([...groups.values()].flat())
   const children = new Map<string, string[]>()
   for (const [child, p] of parent) {
-    if (!members.has(child)) children.set(p, [...(children.get(p) ?? []), child].sort())
+    if (members.has(child)) continue
+    const siblings = children.get(p)
+    if (siblings) siblings.push(child)
+    else children.set(p, [child])
   }
+  for (const siblings of children.values()) siblings.sort()
   const size = new Map<string, { width: number; height: number }>()
   for (const n of payload.nodes) {
     const count = groups.get(n.id)?.length ?? 0
@@ -49,26 +53,30 @@ export function hierarchy(input: Topology, interfaces: NetworkInterface[] = []) 
     size.set(n.id, count ? { width: cols * COLUMN + 16, height: 86 + Math.ceil(count / cols) * ROW } : { width: NODE_WIDTH, height: 88 })
   }
   const positions = new Map<string, { x: number; y: number }>()
-  const span = (id: string, seen = new Set<string>()): number => {
-    if (seen.has(id)) return NODE_WIDTH
-    const next = new Set(seen).add(id)
+  // Only root-reachable nodes are placed; a single-parent component with a
+  // cycle has no root and is handled by the fallback below.
+  const spans = new Map<string, number>()
+  const span = (id: string): number => {
+    const cached = spans.get(id)
+    if (cached !== undefined) return cached
     const kids = children.get(id) ?? []
-    return Math.max(size.get(id)!.width, kids.reduce((sum, c) => sum + span(c, next), 0) + Math.max(0, kids.length - 1) * 56)
+    const width = Math.max(size.get(id)!.width, kids.reduce((sum, c) => sum + span(c), 0) + Math.max(0, kids.length - 1) * 56)
+    spans.set(id, width)
+    return width
   }
-  const place = (id: string, x: number, y: number, seen = new Set<string>()) => {
-    if (seen.has(id)) return
-    const next = new Set(seen).add(id)
+  const place = (id: string, x: number, y: number) => {
     const width = span(id)
     positions.set(id, { x: x + (width - size.get(id)!.width) / 2, y })
     let cursor = x
     for (const c of children.get(id) ?? []) {
-      place(c, cursor, y + size.get(id)!.height + 100, next)
+      place(c, cursor, y + size.get(id)!.height + 100)
       cursor += span(c) + 56
     }
   }
   const top = payload.nodes.filter(n => !members.has(n.id) && !parent.has(n.id))
   const connected = top.filter(n => children.has(n.id) || (n.kind === 'device' && n.device?.is_self))
-  const unplaced = top.filter(n => !connected.includes(n))
+  const connectedIds = new Set(connected.map(n => n.id))
+  const unplaced = top.filter(n => !connectedIds.has(n.id))
   let x = 0
   for (const n of connected.sort((a, b) => Number(!!b.device?.is_self) - Number(!!a.device?.is_self) || a.id.localeCompare(b.id))) {
     place(n.id, x, 0)

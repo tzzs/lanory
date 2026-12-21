@@ -703,6 +703,13 @@ func (u *UpdateEngine) ensureSelfDevice(batch *observationBatch) (*model.Device,
 	if self, err := u.selfDevice(); err != nil {
 		return nil, err
 	} else if self != nil {
+		// A board identity may only become available on a later scan. Never
+		// apply local metadata to the fallback gateway, which could be upstream.
+		if self.IsSelf {
+			if err := batch.host.apply(self, u.store); err != nil {
+				return nil, err
+			}
+		}
 		return self, nil
 	}
 
@@ -714,7 +721,7 @@ func (u *UpdateEngine) ensureSelfDevice(batch *observationBatch) (*model.Device,
 	// Prefer a device whose identity already matches one of the host MACs.
 	for _, mac := range candidates {
 		if dev, err := u.store.FindDeviceByMAC(mac); err == nil && dev != nil {
-			return u.flagSelf(dev)
+			return u.identifySelf(dev, batch.host)
 		}
 	}
 
@@ -735,17 +742,18 @@ func (u *UpdateEngine) ensureSelfDevice(batch *observationBatch) (*model.Device,
 	if dev == nil {
 		return nil, nil
 	}
-	dev, err = u.flagSelf(dev)
+	return u.identifySelf(dev, batch.host)
+}
+
+func (u *UpdateEngine) identifySelf(dev *model.Device, facts *hostFacts) (*model.Device, error) {
+	self, err := u.flagSelf(dev)
 	if err != nil {
 		return nil, err
 	}
-	// Name it from the board database and firmware file rather than leaving an
-	// "Unknown 000011" router at the centre of the graph.
-	batch.host.apply(dev, u.store)
-	if refreshed, gerr := u.store.GetDevice(dev.ID); gerr == nil {
-		dev = refreshed
+	if err := facts.apply(self, u.store); err != nil {
+		return nil, err
 	}
-	return dev, nil
+	return self, nil
 }
 
 // flagSelf marks a device as the local host and persists the change.

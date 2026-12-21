@@ -7,7 +7,7 @@ import {
   HelpCircle,
 } from 'lucide-react'
 import { t, translateReason } from '@/i18n'
-import { useOverview, useMonitoring, useDiscoveryStatus, useStartScan } from '@/hooks/useApi'
+import { useOverview, useDiscoveryStatus, useStartScan } from '@/hooks/useApi'
 import {
   Card,
   CardHeader,
@@ -150,7 +150,6 @@ function EventMiniRow({ event }: { event: NetworkEvent }) {
 
 export function OverviewPage() {
   const { data, isLoading, error, refetch } = useOverview()
-  const monitoring = useMonitoring()
   const discovery = useDiscoveryStatus()
   const startScan = useStartScan()
 
@@ -310,11 +309,11 @@ export function OverviewPage() {
             <CardTitle>{t('overview.lan_wan')}</CardTitle>
           </CardHeader>
           <CardBody className="p-0 px-4 pb-2">
-            {(monitoring.data?.interfaces ?? data.interfaces).length === 0 ? (
+            {data.interfaces.length === 0 ? (
               <EmptyState title={t('overview.no_devices')} className="py-8" />
             ) : (
               <div className="divide-y divide-border">
-                {(monitoring.data?.interfaces ?? data.interfaces).map((status) => (
+                {data.interfaces.map((status) => (
                   <InterfaceRow key={status.interface.id} status={status} />
                 ))}
               </div>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 	"time"
@@ -277,14 +278,17 @@ type hostFacts struct {
 // user has already set.
 func (h *hostFacts) apply(dev *model.Device, store interface {
 	UpsertDevice(*model.Device) error
-}) {
-	if h == nil || dev == nil {
-		return
+}) error {
+	if h == nil || dev == nil || dev.IsLocked {
+		return nil
 	}
 	changed := false
-	// A manual name always wins: the user may have called it "Living room router".
-	if !dev.IsManual && h.Model != "" && (dev.Name == "" || strings.HasPrefix(dev.Name, "Unknown ")) {
-		dev.Name = h.Model
+	name := h.Model
+	if name == "" {
+		name = h.Hostname
+	}
+	if !dev.IsManual && name != "" && isHostPlaceholder(dev.Name) {
+		dev.Name = name
 		changed = true
 	}
 	if h.Hostname != "" && dev.Hostname == "" {
@@ -304,8 +308,29 @@ func (h *hostFacts) apply(dev *model.Device, store interface {
 		changed = true
 	}
 	if changed {
-		_ = store.UpsertDevice(dev)
+		return store.UpsertDevice(dev)
 	}
+	return nil
+}
+
+// Accept only the actual generated shapes, not names such as "Unknown camera".
+func isHostPlaceholder(name string) bool {
+	if name == "" || name == "Unknown device" {
+		return true
+	}
+	value, ok := strings.CutPrefix(name, "Unknown ")
+	if !ok {
+		return false
+	}
+	if net.ParseIP(value) != nil {
+		return true
+	}
+	if len(value) == 8 && value[2] == ':' && value[5] == ':' {
+		value = strings.ReplaceAll(value, ":", "")
+	}
+	return len(value) == 6 && strings.IndexFunc(strings.ToLower(value), func(r rune) bool {
+		return !strings.ContainsRune("0123456789abcdef", r)
+	}) == -1
 }
 
 // ipFacts is everything the run learned about a host that has an address but no

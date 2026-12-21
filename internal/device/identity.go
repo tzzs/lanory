@@ -134,6 +134,7 @@ func (e *Engine) Resolve(ing Ingest) (*model.Device, bool, error) {
 		// name such as "Xiaomi dd:ee:ff" says more than the hostname does.
 		if isUnknownPlaceholder(dev.Name) {
 			dev.Name = ing.Hostname
+			changed = true
 		}
 		if ing.Hostname != dev.Hostname {
 			dev.Hostname = ing.Hostname
@@ -290,9 +291,11 @@ func (e *Engine) match(ing Ingest) (*model.Device, error) {
 		if devs, err := e.store.FindDevicesByIdentity(model.IdentityMAC, ing.MAC); err == nil && len(devs) > 0 {
 			return &devs[0], nil
 		}
-		// An address previously seen for this MAC.
+		// A reused DHCP address is not evidence that two MACs identify the
+		// same device. Only promote an address-only record here; stable
+		// identities above are the way to join a device across MAC changes.
 		for _, a := range ing.Addresses {
-			if dev, err := e.store.FindDeviceByAddress(familyOf(a), a.Address); err == nil && dev != nil {
+			if dev, err := e.store.FindDeviceByAddress(familyOf(a), a.Address); err == nil && dev != nil && !candHasMAC(e, *dev) {
 				return dev, nil
 			}
 		}

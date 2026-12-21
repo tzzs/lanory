@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -104,6 +105,10 @@ func (s *staticAssets) Handler() http.Handler {
 		// would happily turn "/../etc/passwd" into "etc/passwd", which then
 		// resolves inside the asset root and looks legitimate.
 		raw := strings.TrimPrefix(r.URL.Path, "/")
+		if strings.ContainsRune(raw, '\\') {
+			notFound(w, "file")
+			return
+		}
 		for _, seg := range strings.Split(raw, "/") {
 			if seg == ".." {
 				notFound(w, "file")
@@ -116,7 +121,8 @@ func (s *staticAssets) Handler() http.Handler {
 			return
 		}
 
-		clean := filepath.Clean(raw)
+		// Web paths and http.FileSystem use slashes even on Windows.
+		clean := path.Clean(raw)
 		if clean == "." || clean == "/" || clean == "" {
 			clean = "index.html"
 		}
@@ -167,8 +173,8 @@ func fileExists(fsys http.FileSystem, path string) bool {
 }
 
 // looksLikeAsset reports whether a path names a file rather than a route.
-func looksLikeAsset(path string) bool {
-	return filepath.Ext(path) != ""
+func looksLikeAsset(name string) bool {
+	return path.Ext(name) != ""
 }
 
 // cacheControlFor picks a cache policy.
@@ -180,7 +186,7 @@ func cacheControlFor(path string) string {
 	if path == "index.html" {
 		return "no-cache, no-store, must-revalidate"
 	}
-	if strings.HasPrefix(path, "assets/") || strings.HasPrefix(path, "assets\\") {
+	if strings.HasPrefix(path, "assets/") {
 		return "public, max-age=31536000, immutable"
 	}
 	return "public, max-age=3600"

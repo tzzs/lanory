@@ -36,8 +36,12 @@ func (f *fakeStore) ListAddresses(deviceID string) ([]model.DeviceAddress, error
 	return f.addresses[deviceID], nil
 }
 
-func (f *fakeStore) ListActiveAddresses(deviceID string, _ time.Time) ([]model.DeviceAddress, error) {
-	return f.addresses[deviceID], nil
+func (f *fakeStore) ActiveAddressesByDevice(deviceIDs []string, _ time.Time) (map[string][]model.DeviceAddress, error) {
+	out := make(map[string][]model.DeviceAddress, len(deviceIDs))
+	for _, id := range deviceIDs {
+		out[id] = f.addresses[id]
+	}
+	return out, nil
 }
 
 func (f *fakeStore) ListEdges(_ database.EdgeFilter) ([]model.TopologyEdge, error) {

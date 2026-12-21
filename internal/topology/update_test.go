@@ -874,3 +874,44 @@ func TestStaticNameNeedsObservedMACAndDoesNotOverrideLease(t *testing.T) {
 		t.Errorf("static name overwrote DHCP name: %s", f.Hostname)
 	}
 }
+
+func TestEnsureSelfDeviceAppliesLateHostIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		isSelf, manual, locked bool
+		input, want            string
+	}{
+		{"known self", true, false, false, "Unknown 77:35:77", "EASEPi R1"},
+		{"manual name", true, true, false, "My router", "My router"},
+		{"custom name", true, false, false, "Unknown camera", "Unknown camera"},
+		{"locked", true, false, true, "Unknown 77:35:77", "Unknown 77:35:77"},
+		{"upstream gateway fallback", false, false, false, "Unknown 77:35:77", "Unknown 77:35:77"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newTestStore(t)
+			d := &model.Device{ID: "router", Name: tc.input, IsSelf: tc.isSelf, IsGateway: true, IsManual: tc.manual, IsLocked: tc.locked,
+				Type: model.DeviceTypeRouter, State: model.StateOnline, FirstSeen: time.Now(), LastSeen: time.Now()}
+			if err := store.UpsertDevice(d); err != nil {
+				t.Fatal(err)
+			}
+			u := &UpdateEngine{store: store}
+			got, err := u.ensureSelfDevice(&observationBatch{host: &hostFacts{Model: "EASEPi R1", Hostname: "lanory"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got == nil || got.Name != tc.want {
+				t.Fatalf("got %+v; expected name %q", got, tc.want)
+			}
+			persisted, err := store.GetDevice(d.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if persisted.Name != tc.want {
+				t.Errorf("persisted name %q, want %q", persisted.Name, tc.want)
+			}
+			if (persisted.Model == "EASEPi R1") != (tc.isSelf && !tc.locked) {
+				t.Errorf("unexpected model %q", persisted.Model)
+			}
+		})
+	}
+}

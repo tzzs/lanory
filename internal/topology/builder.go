@@ -40,9 +40,8 @@ type StoreReader interface {
 	ListAllInterfaces() ([]model.NetworkInterface, error)
 	// ListAddresses returns the addresses of one device.
 	ListAddresses(deviceID string) ([]model.DeviceAddress, error)
-	// ListActiveAddresses returns the addresses worth displaying: recently
-	// observed, primary, or manual.
-	ListActiveAddresses(deviceID string, now time.Time) ([]model.DeviceAddress, error)
+	// ActiveAddressesByDevice returns recently observed, primary or manual addresses.
+	ActiveAddressesByDevice(deviceIDs []string, now time.Time) (map[string][]model.DeviceAddress, error)
 	// ListEdges returns the topology edges.
 	ListEdges(f database.EdgeFilter) ([]model.TopologyEdge, error)
 	// ListIdentities returns the identities of one device.
@@ -109,13 +108,21 @@ func (b *Builder) Build() (*Graph, error) {
 	idx := newNodeIndex()
 	ifacesByDevice := groupInterfaces(interfaces)
 
-	// 1. Device nodes.
+	// 1. Device nodes. Fetch visible addresses in batches so a topology refresh
+	// does not perform one SQLite round trip per device.
+	deviceIDs := make([]string, len(devices))
+	for i := range devices {
+		deviceIDs[i] = devices[i].ID
+	}
+	activeAddresses, err := b.store.ActiveAddressesByDevice(deviceIDs, now)
+	if err != nil {
+		return nil, fmt.Errorf("topology: load device addresses: %w", err)
+	}
 	for i := range devices {
 		d := devices[i]
 		// Node cards and the inspector show current addresses, not the full
 		// ARP history. Old observations stay in the database for evidence.
-		addrs, _ := b.store.ListActiveAddresses(d.ID, now)
-		node := deviceNode(d, ifacesByDevice[d.ID], addrs, now)
+		node := deviceNode(d, ifacesByDevice[d.ID], activeAddresses[d.ID], now)
 		idx.add(node)
 	}
 

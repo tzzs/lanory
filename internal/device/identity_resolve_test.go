@@ -299,3 +299,31 @@ func TestRefreshPrimaryAddressesPicksMostRecent(t *testing.T) {
 		t.Fatalf("primary ipv4 = %q, want the most recently observed address", got.PrimaryIPv4)
 	}
 }
+
+func TestResolveKeepsSeparateDevicesWhenDHCPReusesAddress(t *testing.T) {
+	eng, store := newIdentityEngine(t)
+	at := time.Now().UTC()
+	address := "192.0.2.45"
+	a := arpIngest("02:00:00:00:00:11", address, "desktop")
+	a.ObservedAt = at.Add(-time.Hour)
+	first, _, err := eng.Resolve(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := arpIngest("02:00:00:00:00:22", address, "laptop")
+	b.ObservedAt = at
+	second, created, err := eng.Resolve(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created || first.ID == second.ID {
+		t.Fatal("the new lease merged two distinct devices")
+	}
+	owner, err := store.FindDeviceByAddress(model.AddressFamilyIPv4, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner.ID != second.ID {
+		t.Fatalf("address resolves to %s; want %s", owner.ID, second.ID)
+	}
+}

@@ -702,6 +702,33 @@ func (s *Store) ListActiveAddresses(deviceID string, now time.Time) ([]model.Dev
 	return s.listAddresses(deviceID, cutoff)
 }
 
+// ActiveAddressesByDevice fetches the same active rows as ListActiveAddresses,
+// grouped by device, in bounded SQLite batches rather than one query per node.
+func (s *Store) ActiveAddressesByDevice(deviceIDs []string, now time.Time) (map[string][]model.DeviceAddress, error) {
+	out := make(map[string][]model.DeviceAddress, len(deviceIDs))
+	cutoff := now.Add(-24 * time.Hour).UTC().Format(TimeLayout)
+	// Stay below SQLite builds' older 999-parameter limit.
+	const batchSize = 400
+	for i := 0; i < len(deviceIDs); i += batchSize {
+		ids := deviceIDs[i:min(i+batchSize, len(deviceIDs))]
+		args := make([]any, 0, len(ids)+1)
+		for _, id := range ids {
+			args = append(args, id)
+		}
+		args = append(args, cutoff)
+		rows, err := s.readAddresses("device_id IN ("+strings.Repeat("?,", len(ids)-1)+"?) AND "+activeAddressPredicate, args)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			out[row.DeviceID] = append(out[row.DeviceID], row)
+		}
+	}
+	return out, nil
+}
+
+const activeAddressPredicate = "(is_primary = 1 OR source = 'manual' OR last_seen >= ?)"
+
 // ListCurrentAddresses returns manually managed addresses and discovery
 // addresses observed within the last 24 hours. Unlike the monitoring view,
 // stale discovered primary addresses are not treated as current.
@@ -735,15 +762,18 @@ func (s *Store) listCurrentAddresses(deviceID, cutoff string) ([]model.DeviceAdd
 }
 
 func (s *Store) listAddresses(deviceID, cutoff string) ([]model.DeviceAddress, error) {
-	query := `SELECT id, device_id, address, family, interface_id, source, prefix_length, is_primary, first_seen, last_seen
-		FROM device_addresses WHERE device_id = ?`
+	where := "device_id = ?"
 	args := []any{deviceID}
 	if cutoff != "" {
-		query += ` AND (is_primary = 1 OR source = 'manual' OR last_seen >= ?)`
+		where += " AND " + activeAddressPredicate
 		args = append(args, cutoff)
 	}
-	query += ` ORDER BY family, address`
-	rows, err := s.db.Query(query, args...)
+	return s.readAddresses(where, args)
+}
+
+func (s *Store) readAddresses(where string, args []any) ([]model.DeviceAddress, error) {
+	rows, err := s.db.Query(`SELECT id, device_id, address, family, interface_id, source, prefix_length, is_primary, first_seen, last_seen
+		FROM device_addresses WHERE `+where+` ORDER BY family, address`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -873,7 +903,11 @@ func (s *Store) FindDeviceByAddress(family model.AddressFamily, address string) 
 	// hidden.
 	row := s.db.QueryRow(`SELECT `+deviceColumns+` FROM devices d
 		WHERE d.is_hidden = 0
-		  AND d.id IN (SELECT device_id FROM device_addresses WHERE family = ? AND address = ?) LIMIT 1`,
+		  AND d.id = (
+			SELECT a.device_id FROM device_addresses a JOIN devices owner ON owner.id = a.device_id
+			WHERE a.family = ? AND a.address = ? AND owner.is_hidden = 0
+			ORDER BY a.last_seen DESC, a.is_primary DESC, a.device_id LIMIT 1
+		  )`,
 		string(family), address)
 	d, err := s.scanDevice(row)
 	if errors.Is(err, sql.ErrNoRows) {
